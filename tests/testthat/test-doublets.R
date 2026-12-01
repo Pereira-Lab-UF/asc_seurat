@@ -22,3 +22,16 @@ test_that("doublet detection works after monocle3 is loaded", {
     expect_true(all(!is.na(dbl_obj$scDblFinder_class)))
     expect_identical(search(), attached_before)
 })
+
+test_that("doublet detection is deterministic and restores RNG state", {
+    skip_if_not_installed("scDblFinder")
+
+    obj <- Seurat::NormalizeData(demo_fixture(), verbose = FALSE)
+    set.seed(123)
+    seed_before <- .Random.seed
+    r1 <- ascseurat:::detect_doublets(obj)
+    expect_identical(.Random.seed, seed_before)
+    r2 <- ascseurat:::detect_doublets(obj)
+    expect_identical(r1$scDblFinder_class, r2$scDblFinder_class)
+    expect_equal(r1$scDblFinder_score, r2$scDblFinder_score)
+})

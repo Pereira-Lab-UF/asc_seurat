@@ -4,10 +4,24 @@
 \alias{mod_trajectory_server}
 \title{Trajectory Inference Module - Server}
 \usage{
-mod_trajectory_server(id)
+mod_trajectory_server(
+  id,
+  seurat_obj_single = NULL,
+  seurat_obj_multi = NULL,
+  seurat_obj_demo = NULL
+)
 }
 \arguments{
 \item{id}{Module namespace ID.}
+
+\item{seurat_obj_single}{Optional reactive returning the clustered Seurat
+object from the Single Sample tab.}
+
+\item{seurat_obj_multi}{Optional reactive returning the clustered Seurat
+object from the Integration tab.}
+
+\item{seurat_obj_demo}{Optional reactive returning the clustered Seurat
+object from the Demo tab.}
 }
 \description{
 Trajectory Inference Module - Server

@@ -74,8 +74,8 @@ mod_qc_ui <- function(id) {
 
         conditionalPanel(
             condition = sprintf(
-                "input['%s'] > 0 && (input['%s'] == 'filter' || input['%s'])",
-                ns("apply_filter"),
+                "output['%s'] == 'true' && (input['%s'] == 'filter' || input['%s'])",
+                ns("qc_filtered_ready"),
                 ns("filter_mode"),
                 ns("detect_doublets")
             ),
@@ -125,6 +125,37 @@ mod_qc_server <- function(id, seurat_obj) {
 
         filtered_obj <- reactiveVal(NULL)
 
+        output$qc_filtered_ready <- shiny::renderText({
+            if (is.null(filtered_obj())) "false" else "true"
+        })
+        shiny::outputOptions(output, "qc_filtered_ready", suspendWhenHidden = FALSE)
+
+        qc_vln_features <- function(obj) {
+            cols <- colnames(obj@meta.data)
+            preferred <- intersect(c("nFeature_RNA", "nCount_RNA", "percent.mt"), cols)
+            if (length(preferred)) {
+                return(preferred)
+            }
+            fallback <- grep("^(nFeature_|nCount_|percent\\.mt$)", cols, value = TRUE)
+            if (length(fallback)) {
+                utils::head(fallback, 3L)
+            } else {
+                character()
+            }
+        }
+
+        doublet_sample_col <- function(obj) {
+            candidates <- intersect(c("samples", "sample_name", "orig.ident"), colnames(obj@meta.data))
+            for (col in candidates) {
+                vals <- as.character(obj[[col]][, 1])
+                vals <- vals[!is.na(vals) & nzchar(trimws(vals))]
+                if (length(unique(vals)) >= 2L) {
+                    return(col)
+                }
+            }
+            if (length(candidates)) candidates[[1L]] else NULL
+        }
+
         # Also fires when the upstream becomes unavailable (req-blocked), so a
         # stale filtered object is never kept.
         observeEvent(tryCatch(seurat_obj(), error = function(e) NULL), {
@@ -158,9 +189,11 @@ mod_qc_server <- function(id, seurat_obj) {
 
         output$vln_plot <- renderPlot({
             req(seurat_obj())
+            feats <- qc_vln_features(seurat_obj())
+            req(length(feats) > 0)
             scCustomize::VlnPlot_scCustom(
                 seurat_object = seurat_obj(),
-                features = c("nFeature_RNA", "nCount_RNA", "percent.mt"),
+                features = feats,
                 pt.size = 0.1
             )
         }, height = function() 420, width = function() plot_width("vln_plot"))
@@ -172,11 +205,20 @@ mod_qc_server <- function(id, seurat_obj) {
             if (identical(filter_mode, "filter")) {
                 thresholds <- list(input$min_genes, input$max_genes, input$max_mito)
                 blank <- vapply(thresholds, function(value) {
-                    length(value) != 1 || is.na(value)
+                    length(value) != 1 || !is.finite(value)
                 }, logical(1))
                 if (any(blank)) {
                     showNotification(
                         "Enter a value for every filtering threshold (min genes, max genes and max mitochondrial %) before applying filters.",
+                        type = "error",
+                        duration = 10
+                    )
+                    return(invisible(NULL))
+                }
+                if (input$min_genes < 0 || input$max_genes < input$min_genes ||
+                    input$max_mito < 0 || input$max_mito > 100) {
+                    showNotification(
+                        "Invalid QC thresholds: require 0 <= min genes <= max genes and 0 <= max mitochondrial % <= 100.",
                         type = "error",
                         duration = 10
                     )
@@ -193,11 +235,11 @@ mod_qc_server <- function(id, seurat_obj) {
                 if (identical(filter_mode, "filter")) {
                     if ("nFeature_RNA" %in% colnames(meta)) {
                         keep <- keep &
-                            meta$nFeature_RNA > input$min_genes &
-                            meta$nFeature_RNA < input$max_genes
+                            meta$nFeature_RNA >= input$min_genes &
+                            meta$nFeature_RNA <= input$max_genes
                     }
                     if ("percent.mt" %in% colnames(meta)) {
-                        keep <- keep & meta$percent.mt < input$max_mito
+                        keep <- keep & meta$percent.mt <= input$max_mito
                     }
                 }
                 keep[is.na(keep)] <- FALSE
@@ -211,7 +253,21 @@ mod_qc_server <- function(id, seurat_obj) {
                     filtered_obj(NULL)
                     return(invisible(NULL))
                 }
-                obj <- subset(obj, cells = cells_to_keep)
+                obj <- tryCatch(
+                    subset(obj, cells = cells_to_keep),
+                    error = function(e) {
+                        showNotification(
+                            paste0("Filtering failed: ", conditionMessage(e)),
+                            type = "error",
+                            duration = 12
+                        )
+                        NULL
+                    }
+                )
+                if (is.null(obj)) {
+                    filtered_obj(NULL)
+                    return(invisible(NULL))
+                }
 
                 doublets_removed <- 0L
                 if (isTRUE(input$detect_doublets)) {
@@ -219,11 +275,7 @@ mod_qc_server <- function(id, seurat_obj) {
                     obj <- tryCatch(
                         detect_doublets(
                             obj,
-                            sample_col = if ("orig.ident" %in% colnames(obj@meta.data)) {
-                                "orig.ident"
-                            } else {
-                                NULL
-                            }
+                            sample_col = doublet_sample_col(obj)
                         ),
                         error = function(e) {
                             showNotification(
@@ -286,9 +338,11 @@ mod_qc_server <- function(id, seurat_obj) {
 
         output$vln_plot_filtered <- renderPlot({
             req(filtered_obj())
+            feats <- qc_vln_features(filtered_obj())
+            req(length(feats) > 0)
             scCustomize::VlnPlot_scCustom(
                 seurat_object = filtered_obj(),
-                features = c("nFeature_RNA", "nCount_RNA", "percent.mt"),
+                features = feats,
                 pt.size = 0.1
             )
         }, height = function() 420, width = function() plot_width("vln_plot_filtered"))
@@ -314,9 +368,11 @@ mod_qc_server <- function(id, seurat_obj) {
 
         output$download_qc_plot <- plot_download_handler(
             plot_reactive = reactive({
+                feats <- qc_vln_features(filtered_obj())
+                req(length(feats) > 0)
                 scCustomize::VlnPlot_scCustom(
                     seurat_object = filtered_obj(),
-                    features = c("nFeature_RNA", "nCount_RNA", "percent.mt"),
+                    features = feats,
                     pt.size = 0.1
                 )
             }),

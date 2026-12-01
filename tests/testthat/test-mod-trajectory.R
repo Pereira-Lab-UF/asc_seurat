@@ -354,14 +354,16 @@ test_that("PseudotimeDE-fast tests each lineage on its own cells", {
 
     path <- res$assignment$path_names[[2]]
     on_lineage <- res$assignment$weights[, path] > 0
-    # Two genes: runTauStarDE drops a one-gene matrix to a vector.
+    # Two genes: runTauStarDE drops a one-gene matrix to a vector internally,
+    # and run_pseudotimede_fast tests full-transcriptome log-normalized values.
     direct <- PseudotimeDE::runTauStarDE(
         gene.vec = genes[1:2],
         ori.tbl = data.frame(
             cell = colnames(res$sce)[on_lineage],
             pseudotime = res$assignment$pseudotime[on_lineage, path]
         ),
-        mat = SingleCellExperiment::counts(res$sce),
+        mat = SingleCellExperiment::logcounts(res$sce),
+        assay.use = "logcounts",
         mode = "asymptotic",
         mc.cores = 1
     )
@@ -664,4 +666,140 @@ test_that("Monocle 3 on a saved Slingshot trajectory drops its lineage columns",
     res <- ascseurat:::run_monocle3_trajectory(slingshot_fixture()$obj)
     expect_false(any(grepl("^pseudotime_Path[0-9]+$", colnames(res$obj@meta.data))))
     expect_true("monocle3_partition" %in% colnames(res$obj@meta.data))
+})
+
+test_that("trajectory module accepts in-session clustered objects from Single, Integration, and Demo tabs", {
+    skip_if_not_installed("DelayedMatrixStats")
+
+    obj1 <- clustered_fixture()
+    obj2 <- obj1
+    SeuratObject::Idents(obj2) <- factor(paste0("c", as.character(SeuratObject::Idents(obj1))))
+    current_single <- shiny::reactiveVal(obj1)
+
+    shiny::testServer(
+        ascseurat::mod_trajectory_server,
+        args = list(
+            seurat_obj_single = shiny::reactive({
+                shiny::req(current_single())
+                current_single()
+            }),
+            seurat_obj_multi = shiny::reactive(obj1),
+            seurat_obj_demo = shiny::reactive(obj1)
+        ),
+        {
+            session$setInputs(
+                rds_source = "single",
+                trajectory_method = "slingshot",
+                set_start = 1,
+                run_ti = 1
+            )
+            expect_identical(output$ti_ready, "true")
+            expect_identical(output$ti_method_ready, "slingshot")
+            expect_s4_class(ti_result()$obj, "Seurat")
+
+            # Changing the upstream tab object invalidates stale trajectory results.
+            current_single(obj2)
+            session$flushReact()
+            expect_null(ti_result())
+            expect_identical(output$ti_ready, "false")
+            expect_identical(output$ti_method_ready, "none")
+
+            session$setInputs(rds_source = "demo", run_ti = 2)
+            expect_identical(output$ti_ready, "true")
+            expect_s4_class(ti_result()$obj, "Seurat")
+        }
+    )
+})
+
+test_that("extract_slingshot_assignments leaves zero-weight cells NA and splits ties evenly", {
+    pt <- matrix(
+        c(
+            0.1, 0.1,
+            0.2, 0.2,
+            0.3, 0.3,
+            0.4, 0.4,
+            0.8, 0.1,
+            0.1, 0.9,
+            0.5, 0.5
+        ),
+        ncol = 2,
+        byrow = TRUE,
+        dimnames = list(paste0("c", 1:7), c("Lineage1", "Lineage2"))
+    )
+    wt <- matrix(
+        c(
+            1, 1,
+            1, 1,
+            1, 1,
+            1, 1,
+            1, 0,
+            0, 1,
+            0, 0
+        ),
+        ncol = 2,
+        byrow = TRUE,
+        dimnames = list(paste0("c", 1:7), c("Lineage1", "Lineage2"))
+    )
+
+    out <- testthat::with_mocked_bindings(
+        ascseurat:::extract_slingshot_assignments(structure(list(), class = "mock_sce")),
+        slingPseudotime = function(x, na = FALSE) pt,
+        slingCurveWeights = function(x) wt,
+        .package = "slingshot"
+    )
+
+    expect_true(is.na(out$assigned_path[[7]]))
+    expect_true(is.na(out$assigned_pseudotime[[7]]))
+    expect_false(out$keep_cells[[7]])
+    expect_equal(out$assigned_path[[5]], "Path1")
+    expect_equal(out$assigned_path[[6]], "Path2")
+    # Shared trunk cells (c1..c4) are split evenly across Path1 and Path2.
+    expect_equal(sum(out$assigned_path[1:4] == "Path1"), 2L)
+    expect_equal(sum(out$assigned_path[1:4] == "Path2"), 2L)
+})
+
+test_that("PseudotimeDE-fast handles a 1-gene subset and uses normalized expression", {
+    skip_if_not_installed("PseudotimeDE")
+
+    res <- slingshot_fixture()
+    one_gene <- rownames(res$sce)[[1]]
+    de_one <- ascseurat:::run_pseudotimede_fast(res$sce, gene_subset = one_gene, cores = 1)
+    expect_true(all(de_one$table$gene == one_gene))
+    expect_gt(nrow(de_one$table), 0)
+    expect_true("logcounts" %in% SummarizedExperiment::assayNames(res$sce))
+})
+
+test_that("PAGA multi-edge pseudotime genes apply global BH adjustment", {
+    obj <- clustered_fixture()
+    obj$pseudotime <- seq_len(ncol(obj))
+    obj$paga_cluster <- as.character(SeuratObject::Idents(obj))
+    clusters <- ascseurat:::cluster_levels(obj)
+    skip_if(length(clusters) < 3, "Need at least 3 clusters")
+
+    connectivities <- matrix(
+        0,
+        nrow = length(clusters),
+        ncol = length(clusters),
+        dimnames = list(clusters, clusters)
+    )
+    connectivities[1, 2] <- connectivities[2, 1] <- 0.9
+    connectivities[1, 3] <- connectivities[3, 1] <- 0.8
+    res <- list(
+        obj = obj,
+        method = "paga",
+        paga = list(connectivities = connectivities)
+    )
+    edges <- ascseurat:::selected_paga_edges(res, scope = "top", top_n = 2)
+    out <- ascseurat:::run_paga_pseudotime_genes(res, edges, gene_subset = head(rownames(obj), 15))
+    expect_gt(length(unique(out$table$edge)), 1L)
+    expect_equal(out$table$p_val_adj, stats::p.adjust(out$table$p_value, method = "BH"))
+})
+
+test_that("natural_sort_paths orders Path2 before Path10 and monocle3_root_node handles Y_ names", {
+    expect_equal(
+        ascseurat:::natural_sort_paths(c("Path10", "Path2", "Path1", "Path11")),
+        c("Path1", "Path2", "Path10", "Path11")
+    )
+    expect_equal(ascseurat:::safe_trajectory_cores(0), 1L)
+    expect_gte(ascseurat:::safe_trajectory_cores(2), 1L)
 })

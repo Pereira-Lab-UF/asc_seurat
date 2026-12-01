@@ -117,7 +117,7 @@ jobs:
             fi
             if curl -fsS http://127.0.0.1:3838 > /tmp/ascseurat.html; then
               grep -q "Asc-Seurat v3" /tmp/ascseurat.html
-              docker exec ascseurat-ci R -q -e 'pkgs <- c("shiny", "httpuv", "bslib", "Seurat", "SeuratObject", "reticulate", "monocle3", "PseudotimeDE", "tradeSeq", "BPCells", "scMaSigPro", "ragg"); missing <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]; if (length(missing)) stop("Missing R packages: ", paste(missing, collapse = ", ")); cat("runtime package namespace check ok\n")'
+              docker exec ascseurat-ci R -q -e 'stopifnot(utils::packageVersion("Seurat") >= "6.0.0"); pkgs <- c("shiny", "httpuv", "bslib", "Seurat", "SeuratObject", "scCustomize", "reticulate", "monocle3", "PseudotimeDE", "tradeSeq", "BPCells", "scMaSigPro", "glmGamPoi", "presto", "zip", "svglite", "parallelly", "ragg"); missing <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]; if (length(missing)) stop("Missing R packages: ", paste(missing, collapse = ", ")); cat("runtime package namespace check ok (Seurat", as.character(utils::packageVersion("Seurat")), ")\n")'
               missing_libs="$(docker exec ascseurat-ci bash -lc 'export LD_LIBRARY_PATH=/usr/local/lib/R/lib:${LD_LIBRARY_PATH:-}; find /usr/local/lib/R/site-library -name "*.so" -print0 | xargs -0 -r ldd 2>/dev/null | grep "not found" || true')"
               if [ -n "$missing_libs" ]; then
                 echo "$missing_libs"

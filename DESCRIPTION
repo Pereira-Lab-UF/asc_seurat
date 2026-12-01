@@ -1,6 +1,6 @@
 Package: ascseurat
 Title: Analytical Single Cell Seurat-Based Web Application
-Version: 3.0.10
+Version: 3.1.0
 Authors@R: c(
     person("Felipe", "Marques de Almeida",
            email = "almeidafmarques@outlook.com",
@@ -14,7 +14,7 @@ Description: Asc-Seurat (Analytical Single Cell Seurat-Based Web Application) is
     an interactive Shiny application for the analysis of single-cell RNA sequencing
     (scRNA-seq) data. It provides a guided, step-by-step interface for quality control,
     normalization, clustering, differential expression, trajectory inference, and
-    cell-type annotation, all powered by the Seurat v5 framework.
+    cell-type annotation, all powered by the Seurat v6 framework.
 License: GPL-3
 URL: https://github.com/Pereira-Lab-UF/asc_seurat,
     https://pereira-lab-uf.github.io/asc_seurat/
@@ -27,10 +27,10 @@ Imports:
     shiny (>= 1.8.0),
     bslib (>= 0.7.0),
     sass,
-    Seurat (>= 5.0.0),
-    SeuratObject (>= 5.0.0),
+    Seurat (>= 6.0.0),
+    SeuratObject (>= 5.0.2),
     Matrix,
-    scCustomize,
+    scCustomize (>= 3.0.0),
     slingshot,
     harmony,
     SingleCellExperiment,
@@ -56,11 +56,19 @@ Imports:
     scDblFinder,
     SingleR,
     celldex,
+    zip,
     methods,
     stats,
     utils,
-    grDevices
+    grDevices,
+    graphics,
+    tools,
+    parallel
 Suggests:
+    glmGamPoi,
+    presto,
+    svglite,
+    parallelly,
     knitr,
     rmarkdown,
     pkgdown,
@@ -74,9 +82,9 @@ Remotes:
     bnprks/BPCells/r,
     cole-trapnell-lab/monocle3,
     dsong-lab/PseudotimeDE,
-    samuel-marsh/scCustomize,
-    BioBam/scMaSigPro@v0.0.4
+    BioBam/scMaSigPro
 Config/testthat/edition: 3
 biocViews: SingleCell, RNASeq, GeneExpression, Clustering,
     DifferentialExpression, QualityControl
 Config/roxygen2/version: 8.0.0
+RoxygenNote: 7.3.3

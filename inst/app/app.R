@@ -10,6 +10,7 @@ if (!requireNamespace("pkgload", quietly = TRUE) || !pkgload::is_dev_package("as
 }
 
 options(shiny.maxRequestSize = getOption("shiny.maxRequestSize", 5120 * 1024^2))
+ascseurat:::configure_seurat_threads(getOption("ascseurat.threads", NULL))
 
 enableBookmarking("server")
 
@@ -114,7 +115,7 @@ ui <- function(request) {
                             tags$p(
                                 class = "lead mb-0",
                                 "An interactive platform for single-cell RNA-seq analysis, ",
-                                "powered by Seurat v5. Designed for wet-lab biologists — ",
+                                "powered by Seurat v6. Designed for wet-lab biologists — ",
                                 "no programming required."
                             )
                         )
@@ -577,18 +578,21 @@ server <- function(input, output, session) {
 
     # A click is logged only if the module result it drives changes while the
     # click is handled, so refused or failed runs stay out of the report. The
-    # inputs are recorded at the click.
+    # inputs are recorded at the click. Store only compact fingerprints (never
+    # strong references to full Seurat/SCE/CDS objects) to avoid retaining old
+    # expression matrices in RAM.
     log_completed_step <- function(event, result, action, prefix, clears_result = FALSE) {
         pending <- NULL
-        last_seen <- NULL
+        last_seen_fp <- "null"
         # Highest priority: runs before the module and the result observer.
         observeEvent(event(), {
             pending <<- log_event(action, prefix)
         }, ignoreInit = TRUE, priority = 100)
         observeEvent(tryCatch(result(), error = function(e) NULL), {
             value <- tryCatch(result(), error = function(e) NULL)
-            changed <- !is.null(pending) && !identical(value, last_seen)
-            last_seen <<- value
+            fp <- ascseurat:::object_state_fingerprint(value)
+            changed <- !is.null(pending) && !identical(fp, last_seen_fp)
+            last_seen_fp <<- fp
             if (changed && (!is.null(value) || clears_result)) {
                 append_log(pending)
                 pending <<- NULL
@@ -609,6 +613,12 @@ server <- function(input, output, session) {
             }
         }
 
+        seurat_threads_line <- if (exists("getThreads", envir = asNamespace("Seurat"), inherits = FALSE)) {
+            paste("Seurat threads:", tryCatch(get("getThreads", envir = asNamespace("Seurat"), inherits = FALSE)(), error = function(e) "unknown"))
+        } else {
+            NULL
+        }
+
         lines <- c(
             "# Asc-Seurat session report",
             "",
@@ -617,6 +627,7 @@ server <- function(input, output, session) {
             paste("R version:", R.version.string),
             paste("Seurat version:", pkg_version("Seurat")),
             paste("SeuratObject version:", pkg_version("SeuratObject")),
+            seurat_threads_line,
             paste("SingleR version:", pkg_version("SingleR")),
             paste("slingshot version:", pkg_version("slingshot")),
             "",
@@ -700,7 +711,12 @@ server <- function(input, output, session) {
         }
     }, ignoreInit = TRUE)
 
-    traj <- mod_trajectory_server("traj")
+    traj <- mod_trajectory_server(
+        "traj",
+        seurat_obj_single = single_clust,
+        seurat_obj_multi = multi_clust,
+        seurat_obj_demo = demo_clust
+    )
     celltype <- mod_celltype_annotation_server(
         "celltype",
         seurat_obj_single = single_clust,
@@ -738,6 +754,10 @@ server <- function(input, output, session) {
         list(id = "multi_de-run_de", action = "Run integrated DE", prefix = "multi_de-", result = multi_de),
         list(id = "traj-run_ti", action = "Run trajectory inference", prefix = "traj-", result = traj$ti_result),
         list(id = "traj-run_traj_de", action = "Run trajectory DE", prefix = "traj-", result = traj$traj_de_result),
+        list(id = "traj-run_paga_genes", action = "Find PAGA genes", prefix = "traj-", result = traj$paga_gene_result),
+        list(id = "traj-run_monocle_genes", action = "Find Monocle 3 trajectory genes", prefix = "traj-", result = traj$monocle_gene_result),
+        list(id = "traj-run_monocle_modules", action = "Find Monocle 3 gene modules", prefix = "traj-", result = traj$monocle_module_result),
+        list(id = "traj-custom_hm_run", action = "Generate custom trajectory heatmap", prefix = "traj-", result = traj$custom_traj_heatmap_result),
         list(id = "celltype-run_singler", action = "Run SingleR annotation", prefix = "celltype-", result = celltype$singler_result),
         list(id = "adv_plots-make_plot", action = "Generate advanced plot", prefix = "adv_plots-", result = adv_plots$plot_state)
     )

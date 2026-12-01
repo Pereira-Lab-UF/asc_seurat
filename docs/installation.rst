@@ -63,7 +63,7 @@ in the app.
 Option 2 — R package from GitHub
 ================================
 
-Requires **R ≥ 4.3.0** and Rstudio is recommended.
+Requires **R ≥ 4.3.0** (**R 4.6** and the latest Bioconductor release are recommended) and **Seurat ≥ 6.0.0**. RStudio is recommended.
 
 From a terminal, install the system dependencies first. Asc-Seurat installs the R packages
 automatically, but native packages still need compilers and HDF5 available on
@@ -83,25 +83,33 @@ the machine.
 Follow the upstream `BPCells R installation instructions <https://github.com/bnprks/BPCells#r-installation>`_
 if you need more detail on the HDF5 requirement.
 
-Then, from inside an R session, install ``BPCells`` before installing
-Asc-Seurat. ``BPCells`` is required by the trajectory stack, and installing it
-first avoids a known ``pak`` failure with GitHub sub-directory packages.
+Then, from inside an R session, install the latest ``BPCells`` followed by
+Asc-Seurat and the newest versions of all CRAN, Bioconductor, and GitHub
+dependencies (including **Seurat v6**):
 
 .. code-block:: r
 
    install.packages(c("pak", "remotes"))
-   remotes::install_github("bnprks/BPCells/r", upgrade = "never")
+   remotes::install_github("bnprks/BPCells/r", upgrade = "always")
    pak::pkg_install(
      "Pereira-Lab-UF/asc_seurat",
-     dependencies = c("Depends", "Imports", "LinkingTo")
+     dependencies = c("Depends", "Imports", "LinkingTo"),
+     upgrade = TRUE
    )
 
-The ``pak`` command installs every R package declared as an app runtime
-dependency in ``DESCRIPTION``, including ``PseudotimeDE``. It avoids only
-developer, documentation, and test-only packages. On macOS,
-``PseudotimeDE`` requires the official R GNU Fortran toolchain above. The
-error ``library 'emutls_w' not found`` means that toolchain is missing or
-mismatched.
+   # Recommended performance & export packages (already bundled in Docker):
+   pak::pkg_install(
+     c("bioc::glmGamPoi", "immunogenomics/presto", "svglite", "parallelly"),
+     upgrade = TRUE
+   )
+
+Passing ``upgrade = TRUE`` ensures that ``Seurat`` (v6+), ``SeuratObject``,
+Bioconductor dependencies, and GitHub trajectory packages (``monocle3``,
+``scMaSigPro``, ``PseudotimeDE``) are all updated to their newest releases.
+The explicit ``dependencies`` argument avoids only developer, documentation,
+and test-only packages. On macOS, ``PseudotimeDE`` requires the official R GNU
+Fortran toolchain above. The error ``library 'emutls_w' not found`` means that
+toolchain is missing or mismatched.
 
 If the GitHub install of ``BPCells`` is rate-limited or unavailable, use
 the BPCells R-universe repository first, then run the Asc-Seurat install:
@@ -111,7 +119,8 @@ the BPCells R-universe repository first, then run the Asc-Seurat install:
    install.packages("BPCells", repos = c("https://bnprks.r-universe.dev", "https://cloud.r-project.org"))
    pak::pkg_install(
      "Pereira-Lab-UF/asc_seurat",
-     dependencies = c("Depends", "Imports", "LinkingTo")
+     dependencies = c("Depends", "Imports", "LinkingTo"),
+     upgrade = TRUE
    )
 
 Then launch the app:
@@ -119,6 +128,13 @@ Then launch the app:
 .. code-block:: r
 
    ascseurat::run_app()
+
+   # Optional: configure Seurat v6 native multithreading explicitly
+   # (defaults to half of available CPU cores, capped at 8)
+   ascseurat::run_app(threads = 4)
+
+In Docker, you can also pass ``-e ASCSEURAT_THREADS=4`` to ``docker run`` to
+set the Seurat v6 thread count explicitly.
 
 Python dependencies for PAGA
 ----------------------------

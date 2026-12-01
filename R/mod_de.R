@@ -169,21 +169,21 @@ mod_de_server <- function(id, seurat_obj, allow_conserved = FALSE) {
 
         # A cleared numericInput arrives as NA.
         pval_cutoff_ok <- function(value) {
-            !is.null(value) && !is.na(value) && value > 0 && value < 1
+            !is.null(value) && length(value) == 1L && is.finite(value) && value > 0 && value <= 1
         }
 
         min_pct_ok <- function(value) {
-            !is.null(value) && !is.na(value) && value >= 0 && value <= 1
+            !is.null(value) && length(value) == 1L && is.finite(value) && value >= 0 && value <= 1
         }
 
         logfc_ok <- function(value) {
-            !is.null(value) && !is.na(value) && value >= 0
+            !is.null(value) && length(value) == 1L && is.finite(value) && value >= 0
         }
 
         observe({
             hideFeedback("pval_cutoff")
             if (!is.null(input$pval_cutoff) && !pval_cutoff_ok(input$pval_cutoff)) {
-                showFeedbackDanger("pval_cutoff", "P-value must be between 0 and 1")
+                showFeedbackDanger("pval_cutoff", "P-value must be > 0 and <= 1")
             }
         })
 
@@ -204,6 +204,9 @@ mod_de_server <- function(id, seurat_obj, allow_conserved = FALSE) {
         output$cluster_select_2 <- renderUI({
             req(seurat_obj())
             clusters <- levels(Idents(seurat_obj()))
+            if (!is.null(input$cluster_1)) {
+                clusters <- setdiff(clusters, input$cluster_1)
+            }
             selectInput(ns("cluster_2"), "Cluster 2:", choices = clusters, multiple = TRUE)
         })
 
@@ -289,13 +292,20 @@ mod_de_server <- function(id, seurat_obj, allow_conserved = FALSE) {
             if (!is.null(input$cluster_1)) {
                 values <- values[as.character(Seurat::Idents(obj)) == input$cluster_1]
             }
-            values <- sort(unique(as.character(values[!is.na(values)])))
-            req(length(values) >= 2)
-            values
+            sort(unique(as.character(values[!is.na(values)])))
         })
 
         output$condition_value_1_ui <- renderUI({
             values <- condition_values()
+            if (length(values) < 2L) {
+                return(tags$p(
+                    class = "text-muted small mb-0",
+                    paste0(
+                        "Selected cluster has fewer than two condition values in '",
+                        input$condition_column, "'."
+                    )
+                ))
+            }
             selectInput(
                 ns("condition_value_1"),
                 "Condition 1:",
@@ -306,6 +316,9 @@ mod_de_server <- function(id, seurat_obj, allow_conserved = FALSE) {
 
         output$condition_value_2_ui <- renderUI({
             values <- condition_values()
+            if (length(values) < 2L) {
+                return(NULL)
+            }
             default_value <- if (length(values) >= 2) values[[2]] else values[[1]]
             selectInput(
                 ns("condition_value_2"),
@@ -377,6 +390,12 @@ mod_de_server <- function(id, seurat_obj, allow_conserved = FALSE) {
                     SeuratObject::JoinLayers(obj),
                     error = function(e) obj
                 )
+                if ("RNA" %in% names(obj@assays) && !rna_assay_is_normalized(obj)) {
+                    obj <- tryCatch(
+                        Seurat::NormalizeData(obj, assay = "RNA", verbose = FALSE),
+                        error = function(e) obj
+                    )
+                }
 
                 result <- tryCatch(
                     switch(input$de_type,
@@ -403,6 +422,13 @@ mod_de_server <- function(id, seurat_obj, allow_conserved = FALSE) {
                         },
                         "compare" = {
                             req(input$cluster_1, input$cluster_2)
+                            if (input$cluster_1 %in% input$cluster_2) {
+                                stop(
+                                    "Cluster 1 ('", input$cluster_1,
+                                    "') cannot also be selected in Cluster 2. Choose distinct clusters to compare.",
+                                    call. = FALSE
+                                )
+                            }
                             result <- FindMarkers(
                                 obj,
                                 ident.1 = input$cluster_1,
@@ -508,17 +534,22 @@ mod_de_server <- function(id, seurat_obj, allow_conserved = FALSE) {
                             }
 
                             # Seurat skips groups with fewer than min.cells.group cells
-                            # of the cluster; conservation needs at least two tested groups.
+                            # either inside or outside the cluster; conservation needs
+                            # at least two testable groups.
                             min_cells <- 3
                             group_labels <- as.character(obj[[input$conserved_grouping]][, 1])
-                            cluster_group_sizes <- table(
-                                group_labels[as.character(Seurat::Idents(obj)) == input$cluster_1]
-                            )
-                            tested_groups <- names(cluster_group_sizes)[cluster_group_sizes >= min_cells]
+                            in_cluster <- as.character(Seurat::Idents(obj)) == input$cluster_1
+                            in_group_sizes <- table(group_labels[in_cluster])
+                            out_group_sizes <- table(group_labels[!in_cluster])
+                            common_groups <- intersect(names(in_group_sizes), names(out_group_sizes))
+                            tested_groups <- common_groups[
+                                in_group_sizes[common_groups] >= min_cells &
+                                    out_group_sizes[common_groups] >= min_cells
+                            ]
                             if (length(tested_groups) < 2) {
                                 stop(
                                     "Cluster ", input$cluster_1, " has at least ", min_cells,
-                                    " cells in ",
+                                    " in-cluster and ", min_cells, " non-cluster cells in ",
                                     if (length(tested_groups)) {
                                         paste0("only one group ('", tested_groups, "')")
                                     } else {
@@ -545,9 +576,22 @@ mod_de_server <- function(id, seurat_obj, allow_conserved = FALSE) {
                             # FindConservedMarkers reports only unadjusted max_pval;
                             # filter on the largest per-group adjusted p-value instead.
                             adj_cols <- grep("_p_val_adj$", colnames(result), value = TRUE)
-                            result$max_p_val_adj <- apply(
-                                result[, adj_cols, drop = FALSE], 1, max
-                            )
+                            if (!nrow(result)) {
+                                result$max_p_val_adj <- numeric(0)
+                            } else if (length(adj_cols) < 2L) {
+                                stop(
+                                    "Conserved markers require at least two tested groups with adjusted p-values, ",
+                                    "but FindConservedMarkers returned fewer than two groups.",
+                                    call. = FALSE
+                                )
+                            } else {
+                                result$max_p_val_adj <- apply(
+                                    result[, adj_cols, drop = FALSE], 1,
+                                    function(vals) {
+                                        if (all(is.na(vals))) NA_real_ else max(vals, na.rm = TRUE)
+                                    }
+                                )
+                            }
                             format_marker_results(result, cluster = input$cluster_1)
                         }
                     ),
@@ -579,10 +623,18 @@ mod_de_server <- function(id, seurat_obj, allow_conserved = FALSE) {
                 result <- format_marker_results(result)
 
                 if ("p_val_adj" %in% colnames(result)) {
-                    keep <- !is.na(result$p_val_adj) & result$p_val_adj < input$pval_cutoff
+                    keep <- if (input$pval_cutoff >= 1) {
+                        !is.na(result$p_val_adj) & result$p_val_adj <= input$pval_cutoff
+                    } else {
+                        !is.na(result$p_val_adj) & result$p_val_adj < input$pval_cutoff
+                    }
                     result <- result[keep, , drop = FALSE]
                 } else if ("max_p_val_adj" %in% colnames(result)) {
-                    keep <- !is.na(result$max_p_val_adj) & result$max_p_val_adj < input$pval_cutoff
+                    keep <- if (input$pval_cutoff >= 1) {
+                        !is.na(result$max_p_val_adj) & result$max_p_val_adj <= input$pval_cutoff
+                    } else {
+                        !is.na(result$max_p_val_adj) & result$max_p_val_adj < input$pval_cutoff
+                    }
                     result <- result[keep, , drop = FALSE]
                 }
 
@@ -631,6 +683,7 @@ mod_de_server <- function(id, seurat_obj, allow_conserved = FALSE) {
                 write.csv(result, file, row.names = FALSE)
             }
         )
+        shiny::outputOptions(output, "download_markers", suspendWhenHidden = FALSE)
 
         markers
     })

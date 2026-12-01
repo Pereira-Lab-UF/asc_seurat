@@ -10,10 +10,10 @@ load_seurat_rds(path)
 \item{path}{Character. Path to the RDS file.}
 }
 \value{
-A Seurat object (v5 format).
+A Seurat object updated to the current SeuratObject format.
 }
 \description{
-Loads an RDS file and automatically updates old Seurat objects
-(v2/v4) to the current Seurat v5 format.
+Loads an RDS file and automatically updates older Seurat objects
+(v2/v3/v4/v5) to the current SeuratObject format.
 }
 \keyword{internal}

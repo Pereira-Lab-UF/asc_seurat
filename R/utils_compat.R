@@ -1,10 +1,10 @@
 #' Load a Seurat RDS File with Backward Compatibility
 #'
-#' Loads an RDS file and automatically updates old Seurat objects
-#' (v2/v4) to the current Seurat v5 format.
+#' Loads an RDS file and automatically updates older Seurat objects
+#' (v2/v3/v4/v5) to the current SeuratObject format.
 #'
 #' @param path Character. Path to the RDS file.
-#' @return A Seurat object (v5 format).
+#' @return A Seurat object updated to the current SeuratObject format.
 #' @keywords internal
 load_seurat_rds <- function(path) {
     if (!file.exists(path)) {
@@ -535,6 +535,44 @@ read_h5ad_raw_counts <- function(path) {
 }
 
 
+extract_gene_expression_counts <- function(data) {
+    if (!is.list(data)) {
+        return(data)
+    }
+
+    modality_names <- names(data)
+    if (!is.null(modality_names) && "Gene Expression" %in% modality_names) {
+        dropped <- setdiff(modality_names, "Gene Expression")
+        warning(
+            "Multimodal 10X input detected; loading the 'Gene Expression' modality and ignoring: ",
+            paste(dropped, collapse = ", "),
+            ".",
+            call. = FALSE
+        )
+        return(data[["Gene Expression"]])
+    }
+    if (length(data) == 1L) {
+        return(data[[1L]])
+    }
+    rna_idx <- grep("rna|gene\\s*expression", modality_names %||% "", ignore.case = TRUE)
+    if (length(rna_idx)) {
+        chosen <- modality_names[[rna_idx[[1L]]]]
+        dropped <- setdiff(modality_names, chosen)
+        warning(
+            "Multimodal 10X input detected; loading the '", chosen,
+            "' modality and ignoring: ", paste(dropped, collapse = ", "), ".",
+            call. = FALSE
+        )
+        return(data[[chosen]])
+    }
+    stop(
+        "Multimodal 10X input does not contain a 'Gene Expression' modality (found: ",
+        paste(modality_names, collapse = ", "), ").",
+        call. = FALSE
+    )
+}
+
+
 #' Load Single-Cell Data from Multiple Formats
 #'
 #' Loads scRNA-seq data from various file formats and returns a Seurat object.
@@ -554,8 +592,31 @@ load_input_data <- function(path, project = "AscSeurat",
         "10x_dir" = {
             message("Loading 10X Genomics data from directory...")
             read_dir <- path
-            if (file.exists(file.path(path, "features.tsv")) &&
-                !file.exists(file.path(path, "features.tsv.gz"))) {
+            has_features_gz <- file.exists(file.path(path, "features.tsv.gz"))
+            has_features_plain <- file.exists(file.path(path, "features.tsv"))
+            has_genes_gz <- file.exists(file.path(path, "genes.tsv.gz"))
+            has_genes_plain <- file.exists(file.path(path, "genes.tsv"))
+            feature_base <- if (has_features_gz || has_features_plain) {
+                "features.tsv"
+            } else if (has_genes_gz || has_genes_plain) {
+                "genes.tsv"
+            } else {
+                "features.tsv"
+            }
+            required_bases <- c("matrix.mtx", "barcodes.tsv", feature_base)
+            has_gz <- vapply(required_bases, function(f) {
+                file.exists(file.path(path, paste0(f, ".gz")))
+            }, logical(1))
+            has_plain <- vapply(required_bases, function(f) {
+                file.exists(file.path(path, f))
+            }, logical(1))
+
+            # Seurat::Read10X expects all files either gzipped (v3) or plain
+            # (v2 with genes.tsv). Normalize mixed or uncompressed v3 directories
+            # into a temporary directory of gzipped v3 files.
+            needs_staging <- (identical(feature_base, "features.tsv") && !all(has_gz)) ||
+                (any(has_gz) && !all(has_gz))
+            if (needs_staging) {
                 read_dir <- tempfile("ascseurat_10x_")
                 dir.create(read_dir, recursive = TRUE, showWarnings = FALSE)
                 on.exit(unlink(read_dir, recursive = TRUE), add = TRUE)
@@ -575,15 +636,20 @@ load_input_data <- function(path, project = "AscSeurat",
                     }
                 }
 
-                for (filename in c("matrix.mtx", "barcodes.tsv", "features.tsv")) {
-                    source_file <- file.path(path, filename)
-                    if (!file.exists(source_file)) {
+                for (i in seq_along(required_bases)) {
+                    filename <- required_bases[[i]]
+                    target_name <- if (identical(filename, "genes.tsv")) "features.tsv.gz" else paste0(filename, ".gz")
+                    target_file <- file.path(read_dir, target_name)
+                    if (has_gz[[i]]) {
+                        file.copy(file.path(path, paste0(filename, ".gz")), target_file, overwrite = TRUE)
+                    } else if (has_plain[[i]]) {
+                        gzip_copy(file.path(path, filename), target_file)
+                    } else {
                         stop("Incomplete 10X directory; missing ", filename, call. = FALSE)
                     }
-                    gzip_copy(source_file, file.path(read_dir, paste0(filename, ".gz")))
                 }
             }
-            data <- Seurat::Read10X(data.dir = read_dir)
+            data <- extract_gene_expression_counts(Seurat::Read10X(data.dir = read_dir))
             Seurat::CreateSeuratObject(
                 counts = data,
                 project = project,
@@ -598,7 +664,7 @@ load_input_data <- function(path, project = "AscSeurat",
                 stop("Reading 10X .h5 files requires the 'hdf5r' package.",
                      call. = FALSE)
             }
-            data <- Seurat::Read10X_h5(filename = path)
+            data <- extract_gene_expression_counts(Seurat::Read10X_h5(filename = path))
             Seurat::CreateSeuratObject(
                 counts = data,
                 project = project,
@@ -611,12 +677,15 @@ load_input_data <- function(path, project = "AscSeurat",
             message("Loading h5ad (AnnData) file...")
             if (!requireNamespace("anndataR", quietly = TRUE)) {
                 stop("Reading .h5ad files requires the 'anndataR' package. ",
-                     "Install it with: install.packages('anndataR')",
+                     "Install it with: BiocManager::install('anndataR')",
                      call. = FALSE)
             }
             is_integer_valued <- function(x) {
-                values <- if (methods::is(x, "dsparseMatrix")) x@x else x
-                isTRUE(all(values == round(values)))
+                values <- if (methods::is(x, "dsparseMatrix")) x@x else as.numeric(x)
+                if (!length(values)) {
+                    return(TRUE)
+                }
+                isTRUE(all(is.finite(values) & values >= 0 & values == round(values)))
             }
 
             # Built from the AnnData matrices directly, since anndataR's
@@ -639,9 +708,14 @@ load_input_data <- function(path, project = "AscSeurat",
 
                 counts <- NULL
                 counts_layer <- intersect(c("counts", "raw_counts"), layers)
-                if (length(counts_layer)) {
-                    counts <- get_layer(counts_layer[[1]])
-                } else {
+                for (layer_name in counts_layer) {
+                    candidate <- get_layer(layer_name)
+                    if (is_integer_valued(candidate)) {
+                        counts <- candidate
+                        break
+                    }
+                }
+                if (is.null(counts)) {
                     raw_counts <- read_h5ad_raw_counts(path)
                     # Scanpy's adata.raw can also hold log-normalized values.
                     if (!is.null(raw_counts) && is_integer_valued(raw_counts)) {
@@ -659,8 +733,8 @@ load_input_data <- function(path, project = "AscSeurat",
                     counts <- get_layer(source_layer)
                     if (!is_integer_valued(counts)) {
                         stop(
-                            "This h5ad file holds normalized (non-integer) values in X and ",
-                            "no raw counts in layers['counts'], layers['raw_counts'] or .raw. ",
+                            "This h5ad file holds normalized (non-integer) or negative values and ",
+                            "no valid non-negative integer raw counts in layers['counts'], layers['raw_counts'] or .raw. ",
                             "Asc-Seurat needs raw counts. In Python, add them and save again, e.g. ",
                             "adata.layers['counts'] = adata.raw.X (or the original count matrix), ",
                             "then adata.write_h5ad('counts.h5ad').",

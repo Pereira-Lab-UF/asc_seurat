@@ -16,10 +16,13 @@ mod_trajectory_ui <- function(id) {
                     card_header("Data"),
                     card_body(
                         radioButtons(ns("rds_source"),
-                                     "RDS source:",
+                                     "Data source:",
                                      choices = list(
                                          "Upload from browser" = "upload",
-                                         "Path on this computer/server" = "path"
+                                         "Path on this computer/server" = "path",
+                                         "Single Sample tab" = "single",
+                                         "Integration tab" = "integration",
+                                         "Demo tab" = "demo"
                                      ),
                                      selected = "upload"),
                         conditionalPanel(
@@ -35,12 +38,24 @@ mod_trajectory_ui <- function(id) {
                                       "Upload processed Seurat RDS:",
                                       accept = ".rds")
                         ),
-                        tags$p(class = "text-muted small",
-                               "Use a path for large files. Relative paths start from ",
-                               tags$code(ascseurat_workdir()),
-                               ". In Docker, launch with a bind mount such as ",
-                               tags$code('-v "$HOME:$HOME:ro"'),
-                               " before entering host paths.")
+                        conditionalPanel(
+                            condition = sprintf("input['%s'] == 'single' || input['%s'] == 'integration' || input['%s'] == 'demo'",
+                                                ns("rds_source"), ns("rds_source"), ns("rds_source")),
+                            tags$p(
+                                class = "text-muted small mb-0",
+                                "Uses the current clustered (or subsetted) object directly from the selected tab, without downloading an RDS file first."
+                            )
+                        ),
+                        conditionalPanel(
+                            condition = sprintf("input['%s'] == 'upload' || input['%s'] == 'path'",
+                                                ns("rds_source"), ns("rds_source")),
+                            tags$p(class = "text-muted small",
+                                   "Use a path for large files. Relative paths start from ",
+                                   tags$code(ascseurat_workdir()),
+                                   ". In Docker, launch with a bind mount such as ",
+                                   tags$code('-v "$HOME:$HOME:ro"'),
+                                   " before entering host paths.")
+                        )
                     )
                 ),
                 card(
@@ -116,7 +131,7 @@ mod_trajectory_ui <- function(id) {
         ),
 
         conditionalPanel(
-            condition = sprintf("input['%s'] > 0", ns("run_ti")),
+            condition = sprintf("output['%s'] == 'true'", ns("ti_ready")),
             step_card(
                 title = "Trajectory Results",
 
@@ -275,7 +290,7 @@ mod_trajectory_ui <- function(id) {
             ),
 
             conditionalPanel(
-                condition = sprintf("input['%s'] > 0", ns("custom_hm_run")),
+                condition = sprintf("output['%s'] == 'true'", ns("custom_hm_ready")),
                 tags$hr(),
                 layout_columns(
                     col_widths = c(8, 4),
@@ -308,10 +323,7 @@ mod_trajectory_ui <- function(id) {
         ),
 
         conditionalPanel(
-            condition = sprintf(
-                "input['%s'] > 0 && input['%s'] == 'slingshot'",
-                ns("run_ti"), ns("trajectory_method")
-            ),
+            condition = sprintf("output['%s'] == 'slingshot'", ns("ti_method_ready")),
             step_card(
                 title = "Trajectory Differential Expression (Slingshot only)",
 
@@ -347,7 +359,7 @@ mod_trajectory_ui <- function(id) {
                             ),
                             numericInput(ns("n_top_genes"),
                                          "Top genes to display/plot",
-                                         value = 10, min = 10, max = 500),
+                                         value = 10, min = 1, max = 500),
                             tags$p(
                                 class = "text-muted small",
                                 "All variable genes are tested. This setting only ",
@@ -368,7 +380,7 @@ mod_trajectory_ui <- function(id) {
                                        "Find Trajectory DE Genes",
                                        icon = icon("dna")),
                             conditionalPanel(
-                                condition = sprintf("input['%s'] > 0", ns("run_traj_de")),
+                                condition = sprintf("output['%s'] == 'true'", ns("traj_de_ready")),
                                 downloadButton(ns("download_traj_genes"),
                                                "Download Gene List (CSV)",
                                                class = "btn btn-outline-secondary w-100 mt-2")
@@ -378,7 +390,7 @@ mod_trajectory_ui <- function(id) {
                 ),
 
                 conditionalPanel(
-                    condition = sprintf("input['%s'] > 0", ns("run_traj_de")),
+                    condition = sprintf("output['%s'] == 'true'", ns("traj_de_ready")),
                     tags$hr(),
                     layout_columns(
                         col_widths = c(6, 6),
@@ -415,10 +427,7 @@ mod_trajectory_ui <- function(id) {
         ),
 
         conditionalPanel(
-            condition = sprintf(
-                "input['%s'] > 0 && input['%s'] == 'paga'",
-                ns("run_ti"), ns("trajectory_method")
-            ),
+            condition = sprintf("output['%s'] == 'paga'", ns("ti_method_ready")),
             step_card(
                 title = "Connected Cluster Gene Discovery",
 
@@ -483,7 +492,7 @@ mod_trajectory_ui <- function(id) {
                             ),
                             numericInput(ns("paga_top_genes"),
                                          "Top genes to show/plot",
-                                         value = 10, min = 5, max = 500),
+                                         value = 10, min = 1, max = 500),
                             tags$p(
                                 class = "text-muted small",
                                 "Variable genes are faster and usually enough for exploration. ",
@@ -498,7 +507,7 @@ mod_trajectory_ui <- function(id) {
                                        "Find PAGA Genes",
                                        icon = icon("dna")),
                             conditionalPanel(
-                                condition = sprintf("input['%s'] > 0", ns("run_paga_genes")),
+                                condition = sprintf("output['%s'] == 'true'", ns("paga_genes_ready")),
                                 downloadButton(ns("download_paga_genes"),
                                                "Download Gene List (CSV)",
                                                class = "btn btn-outline-secondary w-100 mt-2")
@@ -508,7 +517,7 @@ mod_trajectory_ui <- function(id) {
                 ),
 
                 conditionalPanel(
-                    condition = sprintf("input['%s'] > 0", ns("run_paga_genes")),
+                    condition = sprintf("output['%s'] == 'true'", ns("paga_genes_ready")),
                     tags$hr(),
                     layout_columns(
                         col_widths = c(7, 5),
@@ -538,10 +547,7 @@ mod_trajectory_ui <- function(id) {
         ),
 
         conditionalPanel(
-            condition = sprintf(
-                "input['%s'] > 0 && input['%s'] == 'monocle3'",
-                ns("run_ti"), ns("trajectory_method")
-            ),
+            condition = sprintf("output['%s'] == 'monocle3'", ns("ti_method_ready")),
             step_card(
                 title = "Trajectory-Variable Genes",
 
@@ -560,7 +566,7 @@ mod_trajectory_ui <- function(id) {
                             ),
                             numericInput(ns("monocle_top_genes"),
                                          "Top genes to show/plot",
-                                         value = 50, min = 5, max = 500),
+                                         value = 50, min = 1, max = 500),
                             tags$p(
                                 class = "text-muted small",
                                 "Ranks genes that vary over the learned principal graph."
@@ -573,7 +579,7 @@ mod_trajectory_ui <- function(id) {
                                        "Find Trajectory Genes",
                                        icon = icon("dna")),
                             conditionalPanel(
-                                condition = sprintf("input['%s'] > 0", ns("run_monocle_genes")),
+                                condition = sprintf("output['%s'] == 'true'", ns("monocle_genes_ready")),
                                 downloadButton(ns("download_monocle_genes"),
                                                "Download Gene List (CSV)",
                                                class = "btn btn-outline-secondary w-100 mt-2")
@@ -590,7 +596,7 @@ mod_trajectory_ui <- function(id) {
                                 "Uses significant trajectory genes from the current result."
                             ),
                             conditionalPanel(
-                                condition = sprintf("input['%s'] > 0", ns("run_monocle_modules")),
+                                condition = sprintf("output['%s'] == 'true'", ns("monocle_modules_ready")),
                                 downloadButton(ns("download_monocle_modules"),
                                                "Download Module Genes (CSV)",
                                                class = "btn btn-outline-secondary w-100 mt-2")
@@ -600,7 +606,7 @@ mod_trajectory_ui <- function(id) {
                 ),
 
                 conditionalPanel(
-                    condition = sprintf("input['%s'] > 0", ns("run_monocle_genes")),
+                    condition = sprintf("output['%s'] == 'true'", ns("monocle_genes_ready")),
                     tags$hr(),
                     card(
                         card_header("Trajectory-Variable Genes"),
@@ -630,7 +636,7 @@ mod_trajectory_ui <- function(id) {
                         )
                     ),
                     conditionalPanel(
-                        condition = sprintf("input['%s'] > 0", ns("run_monocle_modules")),
+                        condition = sprintf("output['%s'] == 'true'", ns("monocle_modules_ready")),
                         layout_columns(
                             col_widths = c(5, 7),
                             card(
@@ -697,8 +703,11 @@ selected_cluster_or_null <- function(value) {
 
 
 trajectory_rds_available <- function(rds_source = "upload", rds_path = "",
-                                     rds_file = NULL) {
+                                     rds_file = NULL, session_obj = NULL) {
     rds_source <- rds_source %||% "upload"
+    if (rds_source %in% c("single", "integration", "demo")) {
+        return(!is.null(session_obj))
+    }
     if (identical(rds_source, "upload")) {
         datapath <- rds_file$datapath %||% ""
         return(length(datapath) > 0 && nzchar(datapath[[1]]) &&
@@ -759,6 +768,48 @@ validate_trajectory_heatmap_object <- function(obj) {
 }
 
 
+safe_trajectory_cores <- function(cores = 2L) {
+    if (identical(.Platform$OS.type, "windows")) {
+        return(1L)
+    }
+    cores <- suppressWarnings(as.integer(cores %||% 1L))
+    if (length(cores) != 1L || !is.finite(cores) || cores < 1L) {
+        return(1L)
+    }
+    avail <- suppressWarnings(as.integer(parallel::detectCores(logical = FALSE)))
+    if (length(avail) == 1L && is.finite(avail) && avail >= 1L) {
+        cores <- min(cores, avail)
+    }
+    cores
+}
+
+
+positive_int_setting <- function(value, default, min_val = 1L, max_val = Inf) {
+    parsed <- suppressWarnings(as.integer(value))
+    if (length(parsed) != 1L || !is.finite(parsed) || parsed < min_val) {
+        return(as.integer(default))
+    }
+    if (is.finite(max_val) && parsed > max_val) {
+        return(as.integer(max_val))
+    }
+    parsed
+}
+
+
+natural_sort_paths <- function(paths) {
+    paths <- unique(as.character(paths))
+    paths <- paths[!is.na(paths) & nzchar(paths)]
+    if (length(paths) <= 1L) {
+        return(paths)
+    }
+    prefix <- sub("[0-9]+$", "", paths)
+    num_str <- ifelse(grepl("[0-9]+$", paths), sub("^.*?([0-9]+)$", "\\1", paths), "")
+    num_val <- suppressWarnings(as.numeric(num_str))
+    has_num <- is.finite(num_val)
+    paths[order(prefix, !has_num, ifelse(has_num, num_val, 0), paths)]
+}
+
+
 trajectory_heatmap_plot <- function(obj, genes) {
     validate_trajectory_heatmap_object(obj)
 
@@ -786,6 +837,12 @@ trajectory_heatmap_plot <- function(obj, genes) {
             error = function(e) obj
         )
     }
+    if (identical(assay, "RNA") && !rna_assay_is_normalized(obj)) {
+        obj <- tryCatch(
+            Seurat::NormalizeData(obj, assay = "RNA", verbose = FALSE),
+            error = function(e) obj
+        )
+    }
 
     metadata <- obj[[]]
     cell_metadata <- data.frame(
@@ -809,11 +866,19 @@ trajectory_heatmap_plot <- function(obj, genes) {
         )
     }
 
+    path_levels <- natural_sort_paths(cell_metadata$trajectory_path)
+    path_factor <- factor(cell_metadata$trajectory_path, levels = path_levels)
     cell_order <- cell_metadata$cell[order(
-        cell_metadata$trajectory_path,
+        path_factor,
         cell_metadata$pseudotime,
         na.last = TRUE
     )]
+
+    all_paths <- as.character(obj@meta.data$trajectory_path)
+    obj@meta.data$trajectory_path <- factor(
+        all_paths,
+        levels = natural_sort_paths(all_paths)
+    )
 
     Seurat::DoHeatmap(
         obj,
@@ -899,7 +964,7 @@ get_counts_matrix <- function(obj) {
             SeuratObject::JoinLayers(obj, assay = assay),
             error = function(e) {
                 stop(
-                    "This Seurat v5 object has multiple count layers in assay '",
+                    "This Seurat object has multiple count layers in assay '",
                     assay,
                     "', but they could not be joined for trajectory analysis: ",
                     conditionMessage(e),
@@ -960,13 +1025,46 @@ trajectory_sce_from_metadata <- function(obj) {
     }
     counts <- counts[, cells, drop = FALSE]
 
+    # Store full-transcriptome log-normalized expression alongside raw counts so
+    # PseudotimeDE-fast (tauStarDE) tests library-size-normalized values instead
+    # of raw UMIs confounded by sequencing depth.
+    logcounts <- NULL
+    if ("RNA" %in% names(obj@assays) && rna_assay_is_normalized(obj)) {
+        norm_obj <- tryCatch(SeuratObject::JoinLayers(obj, assay = "RNA"), error = function(e) obj)
+        data_mat <- tryCatch(
+            Seurat::GetAssayData(norm_obj, assay = "RNA", layer = "data"),
+            error = function(e) NULL
+        )
+        if (!is.null(data_mat) &&
+            all(rownames(counts) %in% rownames(data_mat)) &&
+            all(cells %in% colnames(data_mat))) {
+            logcounts <- data_mat[rownames(counts), cells, drop = FALSE]
+        }
+    }
+    if (is.null(logcounts)) {
+        logcounts <- log_normalize_counts_matrix(counts)
+    }
+
     sce <- SingleCellExperiment::SingleCellExperiment(
-        assays = list(counts = counts),
+        assays = list(counts = counts, logcounts = logcounts),
         colData = metadata
     )
     SingleCellExperiment::reducedDim(sce, "UMAP") <- umap
     sce$ident <- unname(seurat_clusters(obj)[cells])
     sce
+}
+
+
+log_normalize_counts_matrix <- function(counts, scale_factor = 10000) {
+    lib_sizes <- Matrix::colSums(counts)
+    inv_sizes <- ifelse(lib_sizes > 0, scale_factor / lib_sizes, 0)
+    if (inherits(counts, "dgCMatrix")) {
+        norm <- counts
+        norm@x <- log1p(norm@x * rep.int(inv_sizes, diff(norm@p)))
+        return(norm)
+    }
+    norm <- sweep(as.matrix(counts), 2L, inv_sizes, "*")
+    log1p(norm)
 }
 
 
@@ -1019,36 +1117,62 @@ extract_slingshot_assignments <- function(sce, path_prefix = "Path") {
     colnames(pseudotime) <- path_names
     colnames(weights) <- path_names
 
-    weights[!is.finite(weights)] <- -Inf
-    assigned_index <- max.col(weights, ties.method = "first")
-    assigned_path <- path_names[assigned_index]
-    assigned_pseudotime <- pseudotime[cbind(seq_len(nrow(pseudotime)), assigned_index)]
+    clean_weights <- weights
+    clean_weights[!is.finite(clean_weights) | clean_weights < 0] <- 0
 
-    missing_pseudotime <- !is.finite(assigned_pseudotime)
-    if (any(missing_pseudotime)) {
-        fallback_index <- apply(pseudotime[missing_pseudotime, , drop = FALSE], 1, function(values) {
-            valid <- which(is.finite(values))
-            if (!length(valid)) {
-                return(NA_integer_)
+    n_cells <- nrow(pseudotime)
+    assigned_index <- rep(NA_integer_, n_cells)
+    assigned_path <- rep(NA_character_, n_cells)
+    assigned_pseudotime <- rep(NA_real_, n_cells)
+
+    max_weight <- apply(clean_weights, 1L, max)
+    has_positive_weight <- is.finite(max_weight) & max_weight > 0
+
+    if (any(has_positive_weight)) {
+        pos_rows <- which(has_positive_weight)
+        # Distribute exact positive-weight ties (shared root/trunk cells)
+        # evenly and deterministically across their tied lineages ordered by
+        # pseudotime so downstream multi-lineage tools (scMaSigPro, heatmaps)
+        # receive root cells on every branch rather than only Path1.
+        tie_groups <- list()
+        for (r in pos_rows) {
+            row_w <- clean_weights[r, ]
+            row_pt <- pseudotime[r, ]
+            best_w <- max_weight[[r]]
+            tied <- which(row_w >= best_w - 1e-12 & row_w > 0 & is.finite(row_pt))
+            if (!length(tied)) {
+                tied <- which(row_w > 0 & is.finite(row_pt))
             }
-            valid[[1]]
-        })
+            if (!length(tied)) {
+                next
+            }
+            if (length(tied) == 1L) {
+                assigned_index[[r]] <- tied[[1L]]
+            } else {
+                key <- paste(tied, collapse = ",")
+                tie_groups[[key]] <- c(tie_groups[[key]], r)
+            }
+        }
+        for (key in names(tie_groups)) {
+            rows <- tie_groups[[key]]
+            tied <- as.integer(strsplit(key, ",", fixed = TRUE)[[1L]])
+            avg_pt <- rowMeans(pseudotime[rows, tied, drop = FALSE], na.rm = TRUE)
+            rows_ordered <- rows[order(avg_pt, rows)]
+            chosen <- rep_len(tied, length(rows_ordered))
+            assigned_index[rows_ordered] <- chosen
+        }
 
-        keep_fallback <- !is.na(fallback_index)
-        missing_rows <- which(missing_pseudotime)
-        assigned_index[missing_rows[keep_fallback]] <- fallback_index[keep_fallback]
-        assigned_path[missing_rows[keep_fallback]] <- path_names[fallback_index[keep_fallback]]
-        assigned_pseudotime[missing_rows[keep_fallback]] <- pseudotime[
-            cbind(missing_rows[keep_fallback], fallback_index[keep_fallback])
-        ]
+        valid <- !is.na(assigned_index)
+        assigned_path[valid] <- path_names[assigned_index[valid]]
+        assigned_pseudotime[valid] <- pseudotime[cbind(which(valid), assigned_index[valid])]
     }
 
-    keep_cells <- !is.na(assigned_path) & is.finite(assigned_pseudotime)
+    keep_cells <- has_positive_weight & !is.na(assigned_path) & is.finite(assigned_pseudotime)
 
     list(
         path_names = path_names,
         pseudotime = pseudotime,
-        weights = weights,
+        weights = clean_weights,
         assigned_index = assigned_index,
         assigned_path = assigned_path,
         assigned_pseudotime = assigned_pseudotime,
@@ -1096,6 +1220,20 @@ run_scmasigpro <- function(sce, gene_subset = NULL,
         }
     }
 
+    # Support both scMaSigPro >= 0.6.0 (BPPARAM) and <= 0.0.4 (parallel = FALSE).
+    call_scmp_step <- function(fn, args) {
+        fn_args <- names(formals(fn))
+        if (!"..." %in% fn_args) {
+            args <- args[names(args) %in% fn_args | !nzchar(names(args))]
+        }
+        if ("BPPARAM" %in% fn_args) {
+            args$BPPARAM <- BiocParallel::SerialParam()
+        } else if ("parallel" %in% fn_args) {
+            args$parallel <- FALSE
+        }
+        do.call(fn, args)
+    }
+
     scmp_obj <- scMaSigPro::as_scmp(
         object = scmasigpro_sce,
         from = "sce",
@@ -1136,15 +1274,18 @@ run_scmasigpro <- function(sce, gene_subset = NULL,
         poly_degree = poly_degree,
         path_col = "trajectory_path"
     )
-    scmp_obj <- scMaSigPro::sc.p.vector(
-        scmp_obj,
-        p_value = p_value,
-        verbose = FALSE,
-        parallel = FALSE
+    scmp_obj <- call_scmp_step(
+        scMaSigPro::sc.p.vector,
+        list(
+            scmp_obj,
+            p_value = p_value,
+            verbose = FALSE
+        )
     )
     # sc.p.vector returns the object without a gene profile when nothing is
     # significant; the later steps cannot run on that.
-    if (!length(scmp_obj@Profile@non_flat)) {
+    non_flat_genes <- tryCatch(scmp_obj@Profile@non_flat, error = function(e) NULL)
+    if (!length(non_flat_genes)) {
         return(empty_scmasigpro_result(
             paste(
                 "scMaSigPro completed, but no significant branching genes were detected",
@@ -1152,11 +1293,13 @@ run_scmasigpro <- function(sce, gene_subset = NULL,
             )
         ))
     }
-    scmp_obj <- scMaSigPro::sc.t.fit(
-        scmp_obj,
-        p_value = p_value,
-        verbose = FALSE,
-        parallel = FALSE
+    scmp_obj <- call_scmp_step(
+        scMaSigPro::sc.t.fit,
+        list(
+            scmp_obj,
+            p_value = p_value,
+            verbose = FALSE
+        )
     )
     scmp_obj <- scMaSigPro::sc.filter(
         scmp_obj,
@@ -1173,7 +1316,16 @@ run_scmasigpro <- function(sce, gene_subset = NULL,
             return = TRUE,
             includeInflu = TRUE
         ),
-        error = function(e) data.frame()
+        error = function(e) {
+            if (exists("scmpResults", envir = asNamespace("scMaSigPro"), inherits = FALSE)) {
+                tryCatch(
+                    get("scmpResults", envir = asNamespace("scMaSigPro"), inherits = FALSE)(scmp_obj),
+                    error = function(e2) data.frame()
+                )
+            } else {
+                data.frame()
+            }
+        }
     )
     solution_table <- as.data.frame(solution_table)
     significant_genes <- tryCatch(
@@ -1247,8 +1399,9 @@ run_scmasigpro <- function(sce, gene_subset = NULL,
 
 #' Run PseudotimeDE-fast on Slingshot Output
 #'
-#' Each Slingshot lineage is tested separately on its own cells, so the
-#' result has one row per gene and lineage.
+#' Each Slingshot lineage is tested separately on its own cells using
+#' full-transcriptome library-size-normalized log-expression values so
+#' sequencing depth does not confound the tau* test.
 #'
 #' @param sce A SingleCellExperiment with Slingshot results.
 #' @param gene_subset Optional character vector of genes to test.
@@ -1260,17 +1413,27 @@ run_pseudotimede_fast <- function(sce, gene_subset = NULL, cores = 2) {
 
     assignment <- extract_slingshot_assignments(sce)
 
-    if (!is.null(gene_subset)) {
-        gene_subset <- unique(intersect(as.character(gene_subset), rownames(sce)))
-        if (length(gene_subset)) {
-            sce <- sce[gene_subset, ]
-        }
+    # Compute library-size-normalized log-expression from the full transcriptome
+    # BEFORE subsetting to gene_subset, because PseudotimeDE::runTauStarDE tests
+    # the passed matrix directly without library-size normalization.
+    expr_mat <- if ("logcounts" %in% SummarizedExperiment::assayNames(sce)) {
+        SingleCellExperiment::logcounts(sce)
+    } else {
+        log_normalize_counts_matrix(SingleCellExperiment::counts(sce))
     }
 
-    cores <- as.integer(cores %||% 2L)
-    if (is.na(cores) || cores < 1L) {
-        cores <- 1L
+    if (!is.null(gene_subset)) {
+        gene_subset <- unique(intersect(as.character(gene_subset), rownames(expr_mat)))
+        if (length(gene_subset)) {
+            expr_mat <- expr_mat[gene_subset, , drop = FALSE]
+        }
     }
+    if (!nrow(expr_mat)) {
+        stop("No matching genes are available for PseudotimeDE-fast.", call. = FALSE)
+    }
+
+    cores <- safe_trajectory_cores(cores)
+    genes_to_test <- rownames(expr_mat)
 
     tables <- lapply(seq_along(assignment$path_names), function(i) {
         pseudotime <- assignment$pseudotime[, i]
@@ -1284,15 +1447,29 @@ run_pseudotimede_fast <- function(sce, gene_subset = NULL, cores = 2) {
             pseudotime = as.numeric(pseudotime[on_lineage]),
             stringsAsFactors = FALSE
         )
+        # PseudotimeDE::runTauStarDE drops a 1-row matrix to a vector internally;
+        # duplicate a temporary dummy row when testing a single gene, then drop it.
+        mat_in <- expr_mat
+        test_genes <- genes_to_test
+        padded_single <- length(test_genes) == 1L
+        if (padded_single) {
+            dummy_name <- paste0(".__ascseurat_pad_", test_genes[[1L]])
+            mat_in <- rbind(mat_in, mat_in[1L, , drop = FALSE])
+            rownames(mat_in) <- c(test_genes[[1L]], dummy_name)
+            test_genes <- rownames(mat_in)
+        }
         lineage_result <- as.data.frame(PseudotimeDE::runTauStarDE(
-            gene.vec = rownames(sce),
+            gene.vec = test_genes,
             ori.tbl = ori_tbl,
-            mat = SingleCellExperiment::counts(sce),
-            assay.use = "counts",
+            mat = mat_in,
+            assay.use = "logcounts",
             mode = "asymptotic",
             mc.cores = cores,
             SIMPLIFY = TRUE
         ))
+        if (padded_single) {
+            lineage_result <- lineage_result[lineage_result$gene == genes_to_test[[1L]], , drop = FALSE]
+        }
         data.frame(
             gene = lineage_result$gene,
             lineage = assignment$path_names[[i]],
@@ -1403,10 +1580,11 @@ run_tradeseq <- function(sce, assignment, gene_subset = NULL, nknots = 6) {
 
     # Genes are fitted independently, so a parallel fit gives the same results.
     workers <- min(4L, BiocParallel::multicoreWorkers())
-    bpparam <- if (.Platform$OS.type == "windows" || workers < 2L) {
-        BiocParallel::SerialParam()
-    } else {
+    use_parallel <- !identical(.Platform$OS.type, "windows") && workers >= 2L
+    bpparam <- if (use_parallel) {
         BiocParallel::MulticoreParam(workers = workers)
+    } else {
+        BiocParallel::SerialParam()
     }
     # fitGAM assigns cells to lineages at random before the per-gene fits.
     fit <- with_fixed_seed(1L, tradeSeq::fitGAM(
@@ -1416,7 +1594,7 @@ run_tradeseq <- function(sce, assignment, gene_subset = NULL, nknots = 6) {
         offset = offset,
         nknots = as.integer(nknots),
         verbose = FALSE,
-        parallel = workers >= 2L,
+        parallel = use_parallel,
         BPPARAM = bpparam
     ))
     association <- as.data.frame(tradeSeq::associationTest(fit))
@@ -1610,6 +1788,8 @@ run_paga_trajectory <- function(obj, start_cluster = NULL, end_cluster = NULL) {
     pseudotime <- as.numeric(reticulate::py_to_r(
         adata$obs[["dpt_pseudotime"]]$to_numpy()
     ))
+    n_disconnected <- sum(!is.finite(pseudotime))
+    pseudotime[!is.finite(pseudotime)] <- NA_real_
     names(pseudotime) <- cells
 
     paga_uns <- adata$uns[["paga"]]
@@ -1644,6 +1824,7 @@ run_paga_trajectory <- function(obj, start_cluster = NULL, end_cluster = NULL) {
         root_cluster = root_cluster,
         root_cell = root_cell,
         end_cluster = NULL,
+        n_disconnected = as.integer(n_disconnected),
         paga = list(
             clusters = cluster_order,
             connectivities = connectivities,
@@ -1715,6 +1896,8 @@ run_monocle3_trajectory <- function(obj, start_cluster = NULL, end_cluster = NUL
     )
 
     pseudotime <- as.numeric(monocle3::pseudotime(cds))
+    n_disconnected <- sum(!is.finite(pseudotime))
+    pseudotime[!is.finite(pseudotime)] <- NA_real_
     names(pseudotime) <- colnames(cds)
     partitions <- tryCatch(
         as.character(monocle3::partitions(cds, reduction_method = "UMAP")),
@@ -1738,6 +1921,7 @@ run_monocle3_trajectory <- function(obj, start_cluster = NULL, end_cluster = NUL
         root_cluster = root_cluster,
         root_cells = root_cells,
         root_pr_nodes = root_pr_nodes,
+        n_disconnected = as.integer(n_disconnected),
         end_cluster = NULL
     )
 }
@@ -1749,10 +1933,20 @@ monocle3_root_node <- function(cds, root_cells) {
     closest_vertex <- cds@principal_graph_aux[["UMAP"]]$pr_graph_cell_proj_closest_vertex
     closest_vertex <- as.matrix(closest_vertex[colnames(cds), , drop = FALSE])
     root_vertex <- closest_vertex[intersect(root_cells, colnames(cds)), 1]
-    # The closest-vertex indices point into the principal-point columns,
-    # which Monocle 3 names after the graph nodes.
+    top_vertex <- names(which.max(table(root_vertex)))
     node_names <- colnames(cds@principal_graph_aux[["UMAP"]]$dp_mst)
-    node_names[[as.integer(names(which.max(table(root_vertex))))]]
+    if (top_vertex %in% node_names) {
+        return(top_vertex)
+    }
+    prefixed <- paste0("Y_", top_vertex)
+    if (prefixed %in% node_names) {
+        return(prefixed)
+    }
+    idx <- suppressWarnings(as.integer(top_vertex))
+    if (length(idx) == 1L && is.finite(idx) && idx >= 1L && idx <= length(node_names)) {
+        return(node_names[[idx]])
+    }
+    stop("Could not resolve Monocle 3 root principal graph node.", call. = FALSE)
 }
 
 
@@ -1980,8 +2174,13 @@ run_paga_edge_markers <- function(res, edges, gene_subset = NULL,
     result <- do.call(rbind, tables)
     if (is.null(result)) {
         result <- empty_paga_gene_table()
-    } else if (!"rho" %in% colnames(result)) {
-        result$rho <- NA_real_
+    } else {
+        if (!"rho" %in% colnames(result)) {
+            result$rho <- NA_real_
+        }
+        if (nrow(edges) > 1L && "p_value" %in% colnames(result)) {
+            result$p_val_adj <- stats::p.adjust(result$p_value, method = "BH")
+        }
     }
     result <- result[order(result$p_val_adj, -abs(result$avg_log2FC),
                            result$gene, na.last = TRUE), , drop = FALSE]
@@ -2092,7 +2291,7 @@ run_paga_pseudotime_genes <- function(res, edges, gene_subset = NULL) {
             rep(NA_real_, length(genes))
         }
 
-        result <- data.frame(
+        data.frame(
             edge = edge$edge,
             source_cluster = edge$source_cluster,
             target_cluster = edge$target_cluster,
@@ -2101,20 +2300,21 @@ run_paga_pseudotime_genes <- function(res, edges, gene_subset = NULL) {
                                "decreases with pseudotime"),
             avg_log2FC = NA_real_,
             p_value = p_value,
-            p_val_adj = stats::p.adjust(p_value, method = "BH"),
+            p_val_adj = NA_real_,
             pct_source = as.numeric(pct_source),
             pct_target = as.numeric(pct_target),
             connectivity = edge$connectivity,
             rho = rho,
             stringsAsFactors = FALSE
         )
-        result[order(result$p_val_adj, -abs(result$rho), result$gene,
-                     na.last = TRUE), , drop = FALSE]
     })
 
     result <- do.call(rbind, tables)
     if (is.null(result)) {
         result <- empty_paga_gene_table()
+    } else if (nrow(result)) {
+        # Adjust once across all tested edge-gene pairs to control global FDR.
+        result$p_val_adj <- stats::p.adjust(result$p_value, method = "BH")
     }
     result <- result[order(result$p_val_adj, -abs(result$rho), result$gene,
                            na.last = TRUE), , drop = FALSE]
@@ -2148,7 +2348,7 @@ run_monocle3_graph_test <- function(res, gene_subset = NULL, cores = 2) {
     graph_result <- as.data.frame(monocle3::graph_test(
         cds,
         neighbor_graph = "principal_graph",
-        cores = as.integer(cores %||% 2L)
+        cores = safe_trajectory_cores(cores)
     ))
     graph_result$gene <- rownames(graph_result)
     if (!"morans_I" %in% colnames(graph_result)) {
@@ -2196,7 +2396,7 @@ run_monocle3_gene_modules <- function(res, genes, cores = 2) {
     modules <- as.data.frame(monocle3::find_gene_modules(
         res$cds[genes, ],
         resolution = 1e-2,
-        cores = as.integer(cores %||% 2L)
+        cores = safe_trajectory_cores(cores)
     ))
     gene_col <- intersect(c("gene_id", "id", "gene_short_name"), colnames(modules))
     if (!length(gene_col)) {
@@ -2748,23 +2948,52 @@ current_run_result <- function(result, ti_res) {
 #' Trajectory Inference Module - Server
 #'
 #' @param id Module namespace ID.
+#' @param seurat_obj_single Optional reactive returning the clustered Seurat
+#'   object from the Single Sample tab.
+#' @param seurat_obj_multi Optional reactive returning the clustered Seurat
+#'   object from the Integration tab.
+#' @param seurat_obj_demo Optional reactive returning the clustered Seurat
+#'   object from the Demo tab.
 #' @export
 #' @keywords internal
-mod_trajectory_server <- function(id) {
+mod_trajectory_server <- function(id, seurat_obj_single = NULL,
+                                  seurat_obj_multi = NULL,
+                                  seurat_obj_demo = NULL) {
     moduleServer(id, function(input, output, session) {
         ns <- session$ns
         setBookmarkExclude(c("rds_file", "custom_hm_rds_file", "custom_hm_genes_file"))
+
+        session_source_obj <- reactive({
+            src <- input$rds_source %||% "upload"
+            obj_reactive <- switch(
+                src,
+                single = seurat_obj_single,
+                integration = seurat_obj_multi,
+                demo = seurat_obj_demo,
+                NULL
+            )
+            if (is.null(obj_reactive)) {
+                return(NULL)
+            }
+            tryCatch(obj_reactive(), error = function(e) NULL)
+        })
 
         ti_obj_available <- reactive({
             trajectory_rds_available(
                 input$rds_source %||% "upload",
                 input$rds_path %||% "",
-                input$rds_file
+                input$rds_file,
+                session_obj = session_source_obj()
             )
         })
 
         ti_obj <- reactive({
-            if ((input$rds_source %||% "upload") == "upload") {
+            src <- input$rds_source %||% "upload"
+            if (src %in% c("single", "integration", "demo")) {
+                obj <- session_source_obj()
+                req(obj)
+                obj
+            } else if (identical(src, "upload")) {
                 req(input$rds_file)
                 load_seurat_rds(input$rds_file$datapath)
             } else {
@@ -2777,9 +3006,12 @@ mod_trajectory_server <- function(id) {
             }
         })
 
-        # Identifies the RDS that ti_obj() loads, without loading it.
+        # Identifies the input object that ti_obj() loads, without reading RDS files.
         ti_obj_key <- reactive({
-            if ((input$rds_source %||% "upload") == "upload") {
+            src <- input$rds_source %||% "upload"
+            if (src %in% c("single", "integration", "demo")) {
+                paste0(src, ":", object_state_fingerprint(session_source_obj()))
+            } else if (identical(src, "upload")) {
                 paste0("upload:", input$rds_file$datapath %||% "")
             } else {
                 paste0("path:", resolve_input_path(input$rds_path %||% ""))
@@ -2792,7 +3024,10 @@ mod_trajectory_server <- function(id) {
                 return(cluster_control_placeholder())
             }
 
-            obj <- ti_obj()
+            obj <- tryCatch(ti_obj(), error = function(e) NULL)
+            if (is.null(obj)) {
+                return(cluster_control_placeholder("Could not read the selected Seurat object."))
+            }
             clusters <- cluster_levels(obj)
             selectInput(ns("start_cluster"), trajectory_start_label(method),
                         choices = c("Auto" = "", clusters))
@@ -2801,11 +3036,14 @@ mod_trajectory_server <- function(id) {
         output$end_cluster_ui <- renderUI({
             if (!isTRUE(ti_obj_available())) {
                 return(cluster_control_placeholder(
-                    "Load a processed Seurat RDS to choose an optional end cluster."
+                    "Load or select a clustered Seurat object to choose an optional end cluster."
                 ))
             }
 
-            obj <- ti_obj()
+            obj <- tryCatch(ti_obj(), error = function(e) NULL)
+            if (is.null(obj)) {
+                return(cluster_control_placeholder("Could not read the selected Seurat object."))
+            }
             clusters <- cluster_levels(obj)
             selectInput(ns("end_cluster"), "End cluster (optional):",
                         choices = c("Auto" = "", clusters))
@@ -2829,11 +3067,18 @@ mod_trajectory_server <- function(id) {
 
         ti_run <- eventReactive(input$run_ti, {
             if (!isTRUE(ti_obj_available())) {
-                message <- if (identical(input$rds_source %||% "upload", "path")) {
+                src <- input$rds_source %||% "upload"
+                message <- if (identical(src, "path")) {
                     paste0(
                         "Processed Seurat RDS does not exist: ",
                         resolve_input_path(input$rds_path %||% "")
                     )
+                } else if (identical(src, "single")) {
+                    "Run clustering in the Single Sample tab first (or choose another data source)."
+                } else if (identical(src, "integration")) {
+                    "Run clustering in the Integration tab first (or choose another data source)."
+                } else if (identical(src, "demo")) {
+                    "Run clustering in the Demo tab first (or choose another data source)."
                 } else {
                     "Upload a processed Seurat RDS before running trajectory inference."
                 }
@@ -2892,13 +3137,30 @@ mod_trajectory_server <- function(id) {
             res
         })
 
+        output$ti_ready <- shiny::renderText({
+            if (is.null(ti_result())) "false" else "true"
+        })
+        shiny::outputOptions(output, "ti_ready", suspendWhenHidden = FALSE)
+
+        output$ti_method_ready <- shiny::renderText({
+            res <- ti_result()
+            if (is.null(res)) "none" else res$method
+        })
+        shiny::outputOptions(output, "ti_method_ready", suspendWhenHidden = FALSE)
+
         pseudotime_plot <- reactive({
             req(ti_result())
             res <- ti_result()
+            plot_obj <- res$obj
+            if ("pseudotime" %in% colnames(plot_obj@meta.data)) {
+                pt <- as.numeric(plot_obj$pseudotime)
+                pt[!is.finite(pt)] <- NA_real_
+                plot_obj$pseudotime <- pt
+            }
 
             # na_cutoff = NULL keeps root cells at pseudotime 0 coloured.
             scCustomize::FeaturePlot_scCustom(
-                seurat_object = res$obj,
+                seurat_object = plot_obj,
                 features = "pseudotime",
                 order = TRUE,
                 na_cutoff = NULL
@@ -2968,8 +3230,12 @@ mod_trajectory_server <- function(id) {
                 cat("\nCells assigned per lineage:\n")
                 print(lineage_counts)
             } else if (identical(res$method, "paga")) {
-                cat("Root cell:", res$root_cell, "\n\n")
-                cat("Interpretation:\n")
+                cat("Root cell:", res$root_cell, "\n")
+                if (isTRUE(res$n_disconnected > 0L)) {
+                    cat("Cells disconnected from root (pseudotime set to NA):",
+                        res$n_disconnected, "\n")
+                }
+                cat("\nInterpretation:\n")
                 cat("PAGA estimates cluster connectivity/topology, not explicit lineages.\n")
                 cat("Pseudotime is calculated from the selected root/start cluster.\n")
                 cat("Use connected clusters or pseudotime-ordered cells for downstream gene discovery.\n\n")
@@ -2985,15 +3251,22 @@ mod_trajectory_server <- function(id) {
                 }
             } else if (identical(res$method, "monocle3")) {
                 cat("Root principal graph node:", res$root_pr_nodes, "\n")
-                cat("Start-cluster cells used to choose it:", length(res$root_cells), "\n\n")
-                cat("Cells per Monocle 3 partition:\n")
+                cat("Start-cluster cells used to choose it:", length(res$root_cells), "\n")
+                if (isTRUE(res$n_disconnected > 0L)) {
+                    cat("Cells in partitions disconnected from root (pseudotime set to NA):",
+                        res$n_disconnected, "\n")
+                }
+                cat("\nCells per Monocle 3 partition:\n")
                 print(table(res$obj$monocle3_partition, useNA = "ifany"))
             }
         })
 
         output$download_ti_plot <- downloadHandler(
             filename = function() {
-                fmt <- input$ti_format %||% "png"
+                fmt <- tolower(trimws(as.character(input$ti_format %||% "png")[[1L]]))
+                if (!fmt %in% c("png", "tiff", "jpeg", "pdf", "svg")) {
+                    fmt <- "png"
+                }
                 plot_name <- if (identical(input$ti_plot_choice %||% "pseudotime", "trajectory")) {
                     "trajectory_graph"
                 } else {
@@ -3002,11 +3275,18 @@ mod_trajectory_server <- function(id) {
                 paste0(plot_name, "_", Sys.Date(), ".", fmt)
             },
             content = function(file) {
-                req(ti_result())
+                download_content_or_stop(ti_result, "trajectory inference")
                 fmt <- input$ti_format %||% "png"
-                w <- input$ti_width %||% 15
-                h <- input$ti_height %||% 10
-                res <- as.numeric(input$ti_res %||% 300)
+                w <- suppressWarnings(as.numeric(input$ti_width %||% 15))
+                h <- suppressWarnings(as.numeric(input$ti_height %||% 10))
+                res <- suppressWarnings(as.numeric(input$ti_res %||% 300))
+                if (length(w) != 1L || !is.finite(w) || w <= 0 ||
+                    length(h) != 1L || !is.finite(h) || h <= 0 ||
+                    length(res) != 1L || !is.finite(res) || res <= 0) {
+                    msg <- "Enter positive numbers for plot width, height, and resolution before downloading."
+                    showNotification(msg, type = "error", duration = 10)
+                    stop(msg, call. = FALSE)
+                }
                 selected_plot <- if (identical(input$ti_plot_choice %||% "pseudotime", "trajectory")) {
                     trajectory_plot()
                 } else {
@@ -3031,9 +3311,20 @@ mod_trajectory_server <- function(id) {
                     function() ti_result()$obj,
                     "trajectory inference"
                 )
-                save_download_rds(obj, file)
+                tryCatch(
+                    save_download_rds(obj, file),
+                    error = function(e) {
+                        showNotification(
+                            paste0("Could not save trajectory object: ", conditionMessage(e)),
+                            type = "error",
+                            duration = 10
+                        )
+                        stop(e)
+                    }
+                )
             }
         )
+        shiny::outputOptions(output, "download_ti_rds", suspendWhenHidden = FALSE)
 
         custom_traj_heatmap_request <- eventReactive(input$custom_hm_run, {
             tryCatch({
@@ -3128,6 +3419,11 @@ mod_trajectory_server <- function(id) {
             }
             current_run_result(request, tryCatch(ti_result(), error = function(e) NULL))
         })
+
+        output$custom_hm_ready <- shiny::renderText({
+            if (is.null(tryCatch(custom_traj_heatmap_result(), error = function(e) NULL))) "false" else "true"
+        })
+        shiny::outputOptions(output, "custom_hm_ready", suspendWhenHidden = FALSE)
 
         custom_traj_heatmap_plot <- reactive({
             request <- custom_traj_heatmap_result()
@@ -3227,15 +3523,21 @@ mod_trajectory_server <- function(id) {
 
         paga_gene_result <- reactive(current_run_result(paga_gene_run(), ti_result()))
 
+        output$paga_genes_ready <- shiny::renderText({
+            if (is.null(tryCatch(paga_gene_result(), error = function(e) NULL))) "false" else "true"
+        })
+        shiny::outputOptions(output, "paga_genes_ready", suspendWhenHidden = FALSE)
+
         output$paga_genes_table <- renderReactable({
             req(paga_gene_result())
-            df <- utils::head(paga_gene_result()$table, input$paga_top_genes)
+            n_show <- positive_int_setting(input$paga_top_genes, default = 10L, min_val = 1L, max_val = 500L)
+            df <- utils::head(paga_gene_result()$table, n_show)
             if (nrow(df) == 0) {
                 return(reactable(data.frame(Message = "No PAGA genes found with the current settings.")))
             }
 
-            num_cols <- sapply(df, is.numeric)
-            df[num_cols] <- lapply(df[num_cols], function(x) round(x, 4))
+            num_cols <- vapply(df, is.numeric, logical(1))
+            df[num_cols] <- lapply(df[num_cols], function(x) signif(x, 4))
 
             columns <- list()
             if ("edge" %in% colnames(df)) {
@@ -3294,7 +3596,8 @@ mod_trajectory_server <- function(id) {
             result <- paga_gene_result()
             obj <- prepare_trajectory_de_object(ti_result()$obj)
             obj$paga_cluster <- as.character(ti_result()$obj$paga_cluster)
-            genes <- utils::head(unique(result$table$gene), input$paga_top_genes)
+            n_show <- positive_int_setting(input$paga_top_genes, default = 10L, min_val = 1L, max_val = 500L)
+            genes <- utils::head(unique(result$table$gene), n_show)
             genes <- intersect(genes, rownames(obj))
             req(length(genes) > 0)
 
@@ -3324,10 +3627,11 @@ mod_trajectory_server <- function(id) {
 
         output$paga_feature_plot <- renderPlot({
             req(paga_gene_result(), ti_result())
+            n_show <- positive_int_setting(input$paga_top_genes, default = 10L, min_val = 1L, max_val = 500L)
             trajectory_feature_plot(
                 ti_result()$obj,
                 paga_gene_result()$table$gene,
-                max_genes = min(input$paga_top_genes %||% 10, 12)
+                max_genes = min(n_show, 12L)
             )
         })
 
@@ -3369,7 +3673,7 @@ mod_trajectory_server <- function(id) {
                 )
                 result <- tryCatch({
                     setProgress(0.65, message = "Running graph-based gene test...")
-                    run_monocle3_graph_test(res, gene_subset = gene_subset, cores = 2)
+                    run_monocle3_graph_test(res, gene_subset = gene_subset, cores = safe_trajectory_cores(2L))
                 }, error = function(e) {
                     showNotification(
                         paste0("Monocle 3 gene discovery failed: ", conditionMessage(e)),
@@ -3388,6 +3692,11 @@ mod_trajectory_server <- function(id) {
 
         monocle_gene_result <- reactive(current_run_result(monocle_gene_run(), ti_result()))
 
+        output$monocle_genes_ready <- shiny::renderText({
+            if (is.null(tryCatch(monocle_gene_result(), error = function(e) NULL))) "false" else "true"
+        })
+        shiny::outputOptions(output, "monocle_genes_ready", suspendWhenHidden = FALSE)
+
         monocle_module_run <- eventReactive(input$run_monocle_modules, {
             req(ti_result(), monocle_gene_result())
             res <- ti_result()
@@ -3399,7 +3708,7 @@ mod_trajectory_server <- function(id) {
 
             withProgress(message = "Finding Monocle 3 gene modules...", value = 0.4, {
                 result <- tryCatch(
-                    run_monocle3_gene_modules(res, genes$gene, cores = 2),
+                    run_monocle3_gene_modules(res, genes$gene, cores = safe_trajectory_cores(2L)),
                     error = function(e) {
                         showNotification(
                             paste0("Monocle 3 gene modules failed: ", conditionMessage(e)),
@@ -3418,32 +3727,40 @@ mod_trajectory_server <- function(id) {
 
         monocle_module_result <- reactive(current_run_result(monocle_module_run(), ti_result()))
 
+        output$monocle_modules_ready <- shiny::renderText({
+            if (is.null(tryCatch(monocle_module_result(), error = function(e) NULL))) "false" else "true"
+        })
+        shiny::outputOptions(output, "monocle_modules_ready", suspendWhenHidden = FALSE)
+
         output$monocle_genes_table <- renderReactable({
             req(monocle_gene_result())
-            df <- utils::head(monocle_gene_result()$table, input$monocle_top_genes)
+            n_show <- positive_int_setting(input$monocle_top_genes, default = 50L, min_val = 1L, max_val = 500L)
+            df <- utils::head(monocle_gene_result()$table, n_show)
             if (nrow(df) == 0) {
                 return(reactable(data.frame(Message = "No Monocle 3 trajectory genes found.")))
             }
 
-            num_cols <- sapply(df, is.numeric)
-            df[num_cols] <- lapply(df[num_cols], function(x) round(x, 4))
+            num_cols <- vapply(df, is.numeric, logical(1))
+            df[num_cols] <- lapply(df[num_cols], function(x) signif(x, 4))
             reactable(df, striped = TRUE, highlight = TRUE, defaultPageSize = 25)
         })
 
         output$monocle_feature_plot <- renderPlot({
             req(monocle_gene_result(), ti_result())
+            n_show <- positive_int_setting(input$monocle_top_genes, default = 50L, min_val = 1L, max_val = 500L)
             trajectory_feature_plot(
                 ti_result()$obj,
                 monocle_gene_result()$table$gene,
-                max_genes = min(input$monocle_top_genes %||% 50, 12)
+                max_genes = min(n_show, 12L)
             )
         })
 
         output$monocle_gene_heatmap <- renderPlot({
             req(monocle_gene_result(), ti_result())
+            n_show <- positive_int_setting(input$monocle_top_genes, default = 50L, min_val = 1L, max_val = 500L)
             genes <- utils::head(
                 unique(monocle_gene_result()$table$gene),
-                input$monocle_top_genes %||% 50
+                n_show
             )
             trajectory_heatmap_plot(ti_result()$obj, genes)
         })
@@ -3530,6 +3847,19 @@ mod_trajectory_server <- function(id) {
                 "Running scMaSigPro..."
             )
 
+            if (identical(engine, "tradeseq")) {
+                nknots_val <- suppressWarnings(as.numeric(input$tradeseq_nknots))
+                if (length(nknots_val) != 1L || !is.finite(nknots_val) ||
+                    nknots_val != round(nknots_val) || nknots_val < 3 || nknots_val > 10) {
+                    showNotification(
+                        "tradeSeq knots must be a whole number between 3 and 10.",
+                        type = "error",
+                        duration = 10
+                    )
+                    return(NULL)
+                }
+            }
+
             withProgress(message = progress_message, value = 0.3, {
                 setProgress(0.5, message = "Preparing variable genes and lineage metadata...")
                 variable_features <- Seurat::VariableFeatures(res$obj)
@@ -3542,13 +3872,13 @@ mod_trajectory_server <- function(id) {
                             res$sce,
                             res$assignment,
                             gene_subset = variable_features,
-                            nknots = input$tradeseq_nknots %||% 6
+                            nknots = as.integer(input$tradeseq_nknots)
                         )
                     } else if (identical(engine, "pseudotimede")) {
                         run_pseudotimede_fast(
                             res$sce,
                             gene_subset = variable_features,
-                            cores = 2
+                            cores = safe_trajectory_cores(2L)
                         )
                     } else {
                         run_scmasigpro(
@@ -3579,18 +3909,24 @@ mod_trajectory_server <- function(id) {
 
         traj_de_result <- reactive(current_run_result(traj_de_run(), ti_result()))
 
+        output$traj_de_ready <- shiny::renderText({
+            if (is.null(tryCatch(traj_de_result(), error = function(e) NULL))) "false" else "true"
+        })
+        shiny::outputOptions(output, "traj_de_ready", suspendWhenHidden = FALSE)
+
         output$traj_genes_table <- renderReactable({
             req(traj_de_result())
             # PseudotimeDE-fast has one row per gene and lineage; show each
             # gene once, on its best-ranked lineage.
+            n_show <- positive_int_setting(input$n_top_genes, default = 10L, min_val = 1L, max_val = 500L)
             df <- traj_de_result()$table
-            df <- utils::head(df[!duplicated(df$gene), , drop = FALSE], input$n_top_genes)
+            df <- utils::head(df[!duplicated(df$gene), , drop = FALSE], n_show)
             if (nrow(df) == 0) {
                 return(reactable(data.frame(Message = "No significant trajectory genes found")))
             }
 
-            num_cols <- sapply(df, is.numeric)
-            df[num_cols] <- lapply(df[num_cols], function(x) round(x, 4))
+            num_cols <- vapply(df, is.numeric, logical(1))
+            df[num_cols] <- lapply(df[num_cols], function(x) signif(x, 4))
             if ("lineages" %in% colnames(df)) {
                 df$lineages <- gsub("vs", " vs ", df$lineages, fixed = TRUE)
                 df$lineages <- gsub(",\\s*", ", ", df$lineages)
@@ -3638,7 +3974,8 @@ mod_trajectory_server <- function(id) {
         output$traj_heatmap <- renderPlot({
             req(traj_de_result(), ti_result())
             obj <- ti_result()$obj
-            top_genes <- utils::head(unique(traj_de_result()$table$gene), input$n_top_genes)
+            n_show <- positive_int_setting(input$n_top_genes, default = 10L, min_val = 1L, max_val = 500L)
+            top_genes <- utils::head(unique(traj_de_result()$table$gene), n_show)
             top_genes <- intersect(top_genes, rownames(obj))
             req(length(top_genes) > 0)
 
@@ -3647,10 +3984,11 @@ mod_trajectory_server <- function(id) {
 
         output$traj_feature_plot <- renderPlot({
             req(traj_de_result(), ti_result())
+            n_show <- positive_int_setting(input$n_top_genes, default = 10L, min_val = 1L, max_val = 500L)
             trajectory_feature_plot(
                 ti_result()$obj,
                 traj_de_result()$table$gene,
-                max_genes = min(input$n_top_genes %||% 10, 12)
+                max_genes = min(n_show, 12L)
             )
         })
 
@@ -3670,7 +4008,8 @@ mod_trajectory_server <- function(id) {
             traj_de_result = traj_de_result,
             paga_gene_result = paga_gene_result,
             monocle_gene_result = monocle_gene_result,
-            monocle_module_result = monocle_module_result
+            monocle_module_result = monocle_module_result,
+            custom_traj_heatmap_result = custom_traj_heatmap_result
         )
     })
 }

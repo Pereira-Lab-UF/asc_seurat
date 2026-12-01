@@ -165,50 +165,69 @@ card_plot_download <- function(prefix, download_id,
 #' @param label Button label.
 #' @param class CSS class.
 #' @param busy_label Label shown while the file is being prepared.
-#' @param timeout_ms Optional fallback time before the button is re-enabled.
-#'   By default the button stays busy until the server reports that the file
-#'   is ready, because large objects can take several minutes to prepare.
+#' @param timeout_ms Optional fallback time in milliseconds before the button is
+#'   re-enabled if the browser cancels or does not complete the download request.
+#'   Defaults to 600000 ms (10 minutes).
 #' @return A download button UI element.
 #' @keywords internal
 busy_download_button <- function(output_id, label,
                                  class = "btn-download-soft w-100",
                                  busy_label = "Preparing file (large datasets can take several minutes)...",
-                                 timeout_ms = NULL) {
+                                 timeout_ms = 600000L) {
     tagList(
         downloadButton(
             output_id,
-            label,
+            tags$span(class = "asc-download-label", label),
             class = paste(class, "asc-busy-download"),
             `data-busy-label` = busy_label,
             `data-busy-timeout` = timeout_ms
         ),
         tags$script(HTML("
 (function() {
-  if (window.ascDownloadBusyInstalled) return;
-  window.ascDownloadBusyInstalled = true;
-
   function restoreDownloadButton(el) {
     if (!el) return;
     if (el.ascDownloadTimer) {
       clearTimeout(el.ascDownloadTimer);
       el.ascDownloadTimer = null;
     }
-    el.classList.remove('disabled', 'asc-download-busy');
-    el.removeAttribute('aria-disabled');
+    delete el.dataset.ascPending;
+    el.classList.remove('asc-download-busy');
     el.removeAttribute('aria-busy');
-    if (el.dataset.originalHtml) {
-      el.innerHTML = el.dataset.originalHtml;
+    var spinner = el.querySelector('.asc-download-spinner');
+    if (spinner) spinner.remove();
+    var iconEl = el.querySelector('i.fa, i.fas, i.far, svg.fa-download');
+    if (iconEl) iconEl.style.display = '';
+    var labelEl = el.querySelector('.asc-download-label');
+    if (labelEl && el.dataset.originalLabel !== undefined) {
+      labelEl.textContent = el.dataset.originalLabel;
     }
+  }
+
+  function restoreAllDownloadButtons() {
+    document.querySelectorAll('a.asc-busy-download.asc-download-busy, a.asc-busy-download[data-asc-pending]').forEach(restoreDownloadButton);
   }
 
   function markDownloadBusy(el) {
     if (!el || el.classList.contains('asc-download-busy')) return;
-    el.dataset.originalHtml = el.innerHTML;
+    var labelEl = el.querySelector('.asc-download-label');
+    if (labelEl && el.dataset.originalLabel === undefined) {
+      el.dataset.originalLabel = labelEl.textContent;
+    }
     var busyLabel = el.dataset.busyLabel || 'Preparing download...';
-    el.classList.add('disabled', 'asc-download-busy');
-    el.setAttribute('aria-disabled', 'true');
+    el.classList.add('asc-download-busy');
     el.setAttribute('aria-busy', 'true');
-    el.innerHTML = '<span class=\"spinner-border spinner-border-sm me-2\" role=\"status\" aria-hidden=\"true\"></span>' + busyLabel;
+    var iconEl = el.querySelector('i.fa, i.fas, i.far, svg.fa-download');
+    if (iconEl) iconEl.style.display = 'none';
+    if (!el.querySelector('.asc-download-spinner')) {
+      var sp = document.createElement('span');
+      sp.className = 'spinner-border spinner-border-sm me-2 asc-download-spinner';
+      sp.setAttribute('role', 'status');
+      sp.setAttribute('aria-hidden', 'true');
+      el.insertBefore(sp, el.firstChild);
+    }
+    if (labelEl) {
+      labelEl.textContent = busyLabel;
+    }
     var timeout = parseInt(el.dataset.busyTimeout || '0', 10);
     if (timeout > 0) {
       el.ascDownloadTimer = setTimeout(function() {
@@ -217,22 +236,69 @@ busy_download_button <- function(output_id, label,
     }
   }
 
-  document.addEventListener('click', function(event) {
-    var el = event.target.closest('a.asc-busy-download');
-    if (!el) return;
-    if (el.classList.contains('asc-download-busy')) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      return false;
+  function registerDownloadMessageHandler() {
+    if (window.ascDownloadHandlerRegistered) return;
+    if (window.Shiny && typeof Shiny.addCustomMessageHandler === 'function') {
+      window.ascDownloadHandlerRegistered = true;
+      Shiny.addCustomMessageHandler('ascDownloadReady', function(message) {
+        if (message && message.id) {
+          restoreDownloadButton(document.getElementById(message.id));
+        }
+      });
     }
-    markDownloadBusy(el);
-  }, true);
-
-  if (window.Shiny && Shiny.addCustomMessageHandler) {
-    Shiny.addCustomMessageHandler('ascDownloadReady', function(message) {
-      restoreDownloadButton(document.getElementById(message.id));
-    });
   }
+
+  if (!window.ascDownloadBusyInstalled) {
+    window.ascDownloadBusyInstalled = true;
+
+    // Bubble-phase listener + macrotask deferral lets the browser finish native
+    // <a download> activation before we update the button DOM or icon visibility
+    // (critical for Safari/WebKit, Firefox, and embedded viewers).
+    document.addEventListener('click', function(event) {
+      var el = event.target && event.target.closest ? event.target.closest('a.asc-busy-download') : null;
+      if (!el) return;
+      if (el.classList.contains('asc-download-busy') || el.dataset.ascPending === '1') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (event.defaultPrevented || event.button !== 0 ||
+          event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      if (el.classList.contains('disabled') || el.getAttribute('aria-disabled') === 'true') {
+        return;
+      }
+      var href = (el.getAttribute('href') || '').trim();
+      if (!href || href === '#') {
+        return;
+      }
+      registerDownloadMessageHandler();
+      el.dataset.ascPending = '1';
+      setTimeout(function() {
+        if (el.dataset.ascPending === '1') {
+          markDownloadBusy(el);
+        }
+      }, 0);
+    }, false);
+
+    document.addEventListener('shiny:connected', registerDownloadMessageHandler);
+    document.addEventListener('shiny:sessioninitialized', function() {
+      registerDownloadMessageHandler();
+      restoreAllDownloadButtons();
+    });
+    document.addEventListener('shiny:disconnected', restoreAllDownloadButtons);
+    if (window.jQuery) {
+      window.jQuery(document).on('shiny:connected', registerDownloadMessageHandler);
+      window.jQuery(document).on('shiny:sessioninitialized', function() {
+        registerDownloadMessageHandler();
+        restoreAllDownloadButtons();
+      });
+      window.jQuery(document).on('shiny:disconnected', restoreAllDownloadButtons);
+    }
+  }
+
+  registerDownloadMessageHandler();
 })();
 "))
     )
@@ -405,4 +471,133 @@ input_mito_regex <- function(id, value = "") {
         value = value,
         placeholder = "Optional, e.g. ^MT-"
     )
+}
+
+#' Compact Fingerprint for a Seurat Object or Analysis Result
+#'
+#' Computes a lightweight string token identifying the current state of an
+#' object or module result without retaining strong references to large
+#' expression matrices in memory.
+#'
+#' @param x Object to summarize.
+#' @return A length-1 character fingerprint.
+#' @keywords internal
+object_state_fingerprint <- function(x) {
+    if (is.null(x)) {
+        return("null")
+    }
+    if (inherits(x, "Seurat")) {
+        cells <- tryCatch(colnames(x), error = function(e) character())
+        feats <- tryCatch(rownames(x), error = function(e) character())
+        idents <- tryCatch(as.character(SeuratObject::Idents(x)), error = function(e) character())
+        assays <- tryCatch(names(x@assays), error = function(e) character())
+        def_assay <- tryCatch(SeuratObject::DefaultAssay(x), error = function(e) "")
+        reducts <- tryCatch(names(x@reductions), error = function(e) character())
+        meta <- tryCatch(x[[]], error = function(e) data.frame())
+        meta_cols <- colnames(meta)
+        ident_sig <- if (length(idents)) {
+            tbl <- table(idents, useNA = "ifany")
+            paste0(
+                paste(names(tbl), as.integer(tbl), sep = "=", collapse = ";"),
+                "|",
+                paste(utils::head(idents, 10L), collapse = ","),
+                "|",
+                paste(utils::tail(idents, 10L), collapse = ",")
+            )
+        } else {
+            ""
+        }
+        reduct_sig <- if (length(reducts)) {
+            paste(vapply(reducts, function(rn) {
+                emb <- tryCatch(Seurat::Embeddings(x, rn), error = function(e) NULL)
+                if (is.null(emb) || !nrow(emb)) {
+                    return(paste0(rn, ":0"))
+                }
+                idx <- unique(c(1L, max(1L, nrow(emb) %/% 2L), nrow(emb)))
+                cols <- seq_len(min(2L, ncol(emb)))
+                vals <- suppressWarnings(round(as.numeric(emb[idx, cols, drop = FALSE]), 5))
+                paste0(rn, ":", nrow(emb), "x", ncol(emb), ":", paste(vals, collapse = ","))
+            }, character(1)), collapse = ";")
+        } else {
+            ""
+        }
+        assay_layers <- if (length(assays)) {
+            paste(vapply(assays, function(a) {
+                ly <- tryCatch(SeuratObject::Layers(x[[a]]), error = function(e) character())
+                paste0(a, "[", paste(ly, collapse = ","), "]")
+            }, character(1)), collapse = ";")
+        } else {
+            ""
+        }
+        cmd_sig <- tryCatch({
+            cmds <- x@commands
+            if (!length(cmds)) {
+                ""
+            } else {
+                paste(vapply(names(cmds), function(cn) {
+                    ts <- tryCatch(as.character(cmds[[cn]]@time.stamp), error = function(e) "")
+                    paste0(cn, "@", paste(ts, collapse = ""))
+                }, character(1)), collapse = ";")
+            }
+        }, error = function(e) "")
+        attr_sig <- tryCatch({
+            attrs <- attributes(x)
+            asc_names <- sort(grep("^ascseurat_", names(attrs), value = TRUE))
+            if (!length(asc_names)) {
+                ""
+            } else {
+                paste(vapply(asc_names, function(an) {
+                    val <- attrs[[an]]
+                    paste0(an, "=", paste(as.character(unlist(val, use.names = FALSE)), collapse = ","))
+                }, character(1)), collapse = ";")
+            }
+        }, error = function(e) "")
+        cell_sig <- paste0(
+            length(cells), "|",
+            paste(utils::head(cells, 5L), collapse = ","), "|",
+            paste(utils::tail(cells, 5L), collapse = ",")
+        )
+        feat_sig <- paste0(
+            length(feats), "|",
+            paste(utils::head(feats, 5L), collapse = ","), "|",
+            paste(utils::tail(feats, 5L), collapse = ",")
+        )
+        return(paste(
+            "Seurat",
+            cell_sig,
+            feat_sig,
+            def_assay,
+            assay_layers,
+            reduct_sig,
+            paste(meta_cols, collapse = ","),
+            ident_sig,
+            cmd_sig,
+            attr_sig,
+            sep = "::"
+        ))
+    }
+    if (is.data.frame(x)) {
+        head_vals <- if (nrow(x) && ncol(x)) {
+            paste(as.character(unlist(utils::head(x, 3L), use.names = FALSE)), collapse = ",")
+        } else {
+            ""
+        }
+        return(paste("df", nrow(x), ncol(x), paste(colnames(x), collapse = ","), head_vals, sep = "::"))
+    }
+    if (is.list(x)) {
+        nms <- names(x) %||% as.character(seq_along(x))
+        parts <- vapply(seq_along(x), function(i) {
+            nm <- nms[[i]]
+            val <- x[[i]]
+            if (is.atomic(val) && length(val) <= 20L) {
+                paste0(nm, "=", paste(as.character(val), collapse = ","))
+            } else if (inherits(val, "Seurat") || is.data.frame(val)) {
+                paste0(nm, "=", object_state_fingerprint(val))
+            } else {
+                paste0(nm, "=", paste(class(val), collapse = "/"), "(", length(val), ")")
+            }
+        }, character(1))
+        return(paste0("list(", paste(parts, collapse = "|"), ")"))
+    }
+    paste(paste(class(x), collapse = "/"), length(x), paste(utils::head(as.character(x), 10L), collapse = ","), sep = "::")
 }

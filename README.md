@@ -2,7 +2,7 @@
 
 # Asc-Seurat v3
 
-**Asc-Seurat** is a web application for single-cell RNA-seq analysis, built around [Seurat v5](https://satijalab.org/seurat/). It walks you through the full scRNA-seq data analysis workflow: quality control, normalization, clustering, differential expression, trajectory inference, cell-type annotation, and publication-ready visualization.
+**Asc-Seurat** is a web application for single-cell RNA-seq analysis, built around [Seurat v6](https://satijalab.org/seurat/). It walks you through the full scRNA-seq data analysis workflow: quality control, normalization, clustering, differential expression, trajectory inference, cell-type annotation, and publication-ready visualization.
 
 **The new release (v3) is a full modernization of the app.** It includes improvements on the interface, removal of outdated tools, easier installation (either as an R package or a Docker image), while maintaining the easy-to-use, end-to-end workflow that made it accessible to users without programming experience.
 <br/>
@@ -42,10 +42,11 @@
 
 ## What's new in v3
 
-- **Available as R package.** Install once from GitHub and launch with `ascseurat::run_app()`.
-- **Improved Docker image.** The new image is smaller, faster, and bundles every optional dependency so all features are available out of the box.
-- **Refreshed UI** with a built-in Demo to get users familiar with the interface and workflow.
-- **Quality-of-life additions.** Bookmarking, session reports, optional doublet removal, cluster renaming.
+- **Powered by Seurat v6.** Uses Seurat v6's C++ optimizations and native multithreading (`Seurat::setThreads()`) for substantially faster normalization, PCA, clustering, marker discovery, and integration. Older Seurat v3/v4/v5 `.rds` objects continue to load automatically via `UpdateSeuratObject()`.
+- **Available as an R package.** Install directly from GitHub with the latest CRAN, Bioconductor, and GitHub dependencies and launch with `ascseurat::run_app()`.
+- **Improved Docker image.** Built on the latest R release (`rocker/r-ver:4.6.2`) with Seurat v6 and the newest versions of all CRAN, Bioconductor, and Python dependencies bundled (`glmGamPoi`, `presto`, `monocle3`, `PseudotimeDE`, `scMaSigPro`, `tradeSeq`, `scanpy`).
+- **Refreshed UI & direct Trajectory handoff.** Includes a built-in Demo tab and lets you run Trajectory Inference directly on clustered or subsetted objects from the Single Sample, Integration, or Demo tab without downloading and re-uploading an `.rds` file.
+- **Quality-of-life additions.** Bookmarking, session reports, optional doublet removal, cluster renaming, and cross-platform per-gene ZIP plot bundles.
 
 ***
 
@@ -97,7 +98,7 @@ path such as `/home/ascseurat/data` and enter `data/...` in the app.
 
 ### Option 2 — R package from GitHub
 
-Recommended for users who already work in R and want a lighter install than the Docker image. Requires **R ≥ 4.3.0**.
+Recommended for users who already work in R and want a lighter install than the Docker image. Requires **R ≥ 4.3.0** (**R 4.6** and the latest Bioconductor release are recommended) and **Seurat ≥ 6.0.0**.
 
 From a terminal, install the system dependencies first. Asc-Seurat installs the R packages
 automatically, but native packages still need compilers and HDF5 available on
@@ -116,20 +117,35 @@ sudo installer -pkg gfortran-14.2-universal.pkg -target /
 
 Follow the upstream [BPCells R installation instructions](https://github.com/bnprks/BPCells#r-installation) if you need more detail on the HDF5 requirement.
 
-Then, from inside an R or R Studio session:
+Then, from inside an R or RStudio session, install the latest versions of all required packages (including **Seurat v6**, **SeuratObject**, **scCustomize**, **monocle3**, **scMaSigPro**, and **PseudotimeDE**):
 
 ```r
 install.packages(c("pak", "remotes"))
-remotes::install_github("bnprks/BPCells/r", upgrade = "never")
+
+# Pre-install the latest BPCells via remotes (avoids a pak issue with GitHub subdirectories)
+remotes::install_github("bnprks/BPCells/r", upgrade = "always")
+
+# Install Asc-Seurat and upgrade all CRAN, Bioconductor, and GitHub runtime dependencies
+# (including Seurat >= 6.0.0) to their latest versions
 pak::pkg_install(
   "Pereira-Lab-UF/asc_seurat",
-  dependencies = c("Depends", "Imports", "LinkingTo")
+  dependencies = c("Depends", "Imports", "LinkingTo"),
+  upgrade = TRUE
+)
+
+# Recommended optional speedups & SVG export (already bundled in the Docker image):
+# - glmGamPoi accelerates SCTransform v2
+# - presto accelerates Wilcoxon differential expression
+# - svglite enables fast publication-quality SVG plot downloads
+pak::pkg_install(
+  c("bioc::glmGamPoi", "immunogenomics/presto", "svglite", "parallelly"),
+  upgrade = TRUE
 )
 ```
 
-The middle line pre-installs [BPCells](https://github.com/bnprks/BPCells#r-installation) (a hard dependency of `monocle3`) via `remotes`, which works around a known `pak` issue with GitHub sub-directory packages. The `pak` command installs every R package declared as an app runtime dependency in `DESCRIPTION`, including `PseudotimeDE`; it avoids only developer, documentation, and test-only packages. On macOS, `PseudotimeDE` requires the official R GNU Fortran toolchain above. The error `library 'emutls_w' not found` means that toolchain is missing or mismatched.
+Using `upgrade = TRUE` ensures that `Seurat` (v6+), `SeuratObject`, Bioconductor packages (`SingleCellExperiment`, `slingshot`, `tradeSeq`, `scDblFinder`, `SingleR`, `celldex`, `anndataR`), and GitHub packages (`monocle3`, `scMaSigPro`, `PseudotimeDE`) are all updated to their newest releases rather than keeping stale versions from an older R library. On macOS, `PseudotimeDE` requires the official R GNU Fortran toolchain above (the error `library 'emutls_w' not found` means that toolchain is missing or mismatched).
 
-If BPCells still fails through `remotes`, install it from [R-universe](https://bnprks.r-universe.dev/BPCells) before running `pak::pkg_install()`:
+If `BPCells` fails through GitHub due to rate limits, install the latest build from [R-universe](https://bnprks.r-universe.dev/BPCells) before running `pak::pkg_install()`:
 
 ```r
 install.packages("BPCells", repos = c("https://bnprks.r-universe.dev", "https://cloud.r-project.org"))
@@ -139,7 +155,13 @@ Then, in the R session, launch the app:
 
 ```r
 ascseurat::run_app()
+
+# Optional: set an explicit thread count for Seurat v6 native multithreading
+# (by default Asc-Seurat uses half of available CPU cores, capped at 8)
+ascseurat::run_app(threads = 4)
 ```
+
+In Docker, you can also control Seurat v6 multithreading with `-e ASCSEURAT_THREADS=4`.
 
 #### Python dependencies for PAGA (only needed if you are installing the package and dependencies manually).
 

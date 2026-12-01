@@ -9,7 +9,7 @@ application. The full integration workflow is contained in this tab:
 sample declaration, per-sample QC, normalization, integration method,
 clustering, and the integrated visualization handoff.
 
-Integration uses Seurat v5's
+Integration uses Seurat v6's
 `IntegrateLayers <https://satijalab.org/seurat/reference/integratelayers>`_
 framework. **RPCA** is the default method and **Harmony** is also
 available from the same tab. Samples are declared directly in the UI —
@@ -23,14 +23,14 @@ the QC values for each on the same page.
 
    Integration tab. Declare the number of samples and their paths in
    *Load Samples*, set per-sample QC in the middle column, and pick
-   **RPCA (Seurat v5)** or **Harmony** in *Integration Method*.
+   **RPCA (Seurat v6)** or **Harmony** in *Integration Method*.
 
 Declaring the samples
 =====================
 
 In the *Load Samples* card:
 
-#. Set **Number of samples** (1–24).
+#. Set **Number of samples** (2–24).
 #. For each sample, fill in:
 
    - **Sample name** — any label you prefer. Use the same name for
@@ -62,7 +62,7 @@ Choosing the integration method
 
 In the *Integration Method* card:
 
-- **Method**: ``RPCA (Seurat v5)`` (default) or ``Harmony``.
+- **Method**: ``RPCA (Seurat v6)`` (default) or ``Harmony``.
 - **Normalization method**: ``LogNormalize (faster)`` (default) or
   ``SCTransform v2``.
 - **Number of PCs for integration**: principal components used by RPCA

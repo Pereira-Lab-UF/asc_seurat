@@ -787,3 +787,50 @@ test_that("capping the clustering PCs to the integrated reduction is reported", 
         }
     )
 })
+
+test_that("busy_download_button uses bubble-phase deferred updates without Bootstrap disabled", {
+    html <- htmltools::renderTags(
+        ascseurat:::busy_download_button("dl_rds", "Download Clustered Object")
+    )$html
+
+    expect_match(html, "asc-download-label", fixed = TRUE)
+    expect_match(html, "data-busy-timeout=\"600000\"", fixed = TRUE)
+    expect_match(html, "setTimeout(function()", fixed = TRUE)
+    expect_match(html, "}, false);", fixed = TRUE)
+    expect_false(grepl("classList.add('disabled'", html, fixed = TRUE))
+    expect_match(html, "shiny:disconnected", fixed = TRUE)
+})
+
+test_that("renaming a cluster to 'object', all-NA samples, and invalid resolution do not crash", {
+    obj <- clustered_fixture()
+    obj$samples <- NA_character_
+    notes <- capture_notifications()
+
+    shiny::testServer(
+        ascseurat::mod_clustering_server,
+        args = list(norm_result = list(
+            obj = shiny::reactive(obj),
+            n_pcs = shiny::reactive(10)
+        )),
+        {
+            # Invalid resolution is refused cleanly.
+            session$setInputs(resolution = NA, run_clustering = 1)
+            expect_false(session$isClosed())
+            expect_true(any(grepl("positive numeric clustering resolution", notes())))
+
+            session$setInputs(resolution = 0.4, run_clustering = 2)
+            expect_s4_class(active_obj(), "Seurat")
+            # All-NA sample column does not crash cluster_table.
+            expect_no_error(output$cluster_table)
+
+            # Renaming a cluster literally to "object" succeeds.
+            clusters <- levels(SeuratObject::Idents(active_obj()))
+            rename_inputs <- stats::setNames(as.list(clusters), paste0("rename_", seq_along(clusters)))
+            rename_inputs[[1]] <- "object"
+            do.call(session$setInputs, rename_inputs)
+            session$setInputs(apply_rename = 1)
+            expect_false(session$isClosed())
+            expect_true("object" %in% levels(SeuratObject::Idents(active_obj())))
+        }
+    )
+})

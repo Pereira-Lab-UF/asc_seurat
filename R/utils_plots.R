@@ -63,6 +63,26 @@ open_plot_device <- function(file, format = "png",
 #' @keywords internal
 write_plot_file <- function(plot, file, format = "png",
                             width = 15, height = 10, dpi = 300) {
+    if (is.null(plot)) {
+        stop("No plot is available to download yet.", call. = FALSE)
+    }
+    format <- tolower(trimws(as.character(format %||% "png")[[1L]]))
+    if (!format %in% c("png", "tiff", "jpeg", "pdf", "svg")) {
+        stop("Unsupported plot format: ", format, call. = FALSE)
+    }
+    width <- suppressWarnings(as.numeric(width[[1L]]))
+    height <- suppressWarnings(as.numeric(height[[1L]]))
+    dpi <- suppressWarnings(as.numeric(dpi[[1L]]))
+    if (length(width) != 1L || !is.finite(width) || width <= 0) {
+        stop("Plot width must be a positive number.", call. = FALSE)
+    }
+    if (length(height) != 1L || !is.finite(height) || height <= 0) {
+        stop("Plot height must be a positive number.", call. = FALSE)
+    }
+    if (length(dpi) != 1L || !is.finite(dpi) || dpi <= 0) {
+        stop("Plot resolution (DPI) must be a positive number.", call. = FALSE)
+    }
+
     if (is.function(plot)) {
         open_plot_device(
             file = file,
@@ -73,6 +93,16 @@ write_plot_file <- function(plot, file, format = "png",
         )
         on.exit(grDevices::dev.off(), add = TRUE)
         plot()
+    } else if (identical(format, "svg") && !requireNamespace("svglite", quietly = TRUE)) {
+        open_plot_device(
+            file = file,
+            format = "svg",
+            width = width,
+            height = height,
+            dpi = dpi
+        )
+        on.exit(grDevices::dev.off(), add = TRUE)
+        print(plot)
     } else {
         ggplot2::ggsave(
             filename = file,
@@ -86,6 +116,49 @@ write_plot_file <- function(plot, file, format = "png",
     }
 
     invisible(file)
+}
+
+
+#' Sanitize Gene or Label Names for Portable Filenames
+#'
+#' Replaces path separators and special characters so filenames cannot traverse
+#' directories or fail across Linux, macOS, and Windows filesystems, while
+#' keeping names unique within the bundle.
+#'
+#' @param values Character vector of labels (e.g. gene symbols).
+#' @return Character vector of unique, filesystem-safe filename tokens.
+#' @keywords internal
+make_safe_filename_tokens <- function(values) {
+    cleaned <- gsub("[^A-Za-z0-9._-]+", "_", as.character(values))
+    cleaned <- gsub("^[._-]+|[._-]+$", "", cleaned)
+    cleaned[!nzchar(cleaned)] <- "feature"
+    make.unique(cleaned, sep = "_")
+}
+
+
+#' Create a Flat ZIP Archive Without External `zip` Binary
+#'
+#' Uses `zip::zipr()` (pure C/libzip) so ZIP bundles work reliably in minimal
+#' Docker images and on Windows without requiring a system `zip` executable.
+#'
+#' @param zipfile Character. Destination `.zip` path.
+#' @param files Character vector of file paths to include.
+#' @return Invisibly, `zipfile`.
+#' @keywords internal
+create_flat_zip <- function(zipfile, files) {
+    files <- files[file.exists(files)]
+    if (!length(files)) {
+        stop("No files were generated to include in the archive.", call. = FALSE)
+    }
+    if (requireNamespace("zip", quietly = TRUE)) {
+        zip::zipr(zipfile = zipfile, files = files, mode = "cherry-pick")
+    } else {
+        status <- utils::zip(zipfile = zipfile, files = files, flags = "-j")
+        if (!identical(as.integer(status), 0L) || !file.exists(zipfile)) {
+            stop("Could not create ZIP archive (install the R 'zip' package).", call. = FALSE)
+        }
+    }
+    invisible(zipfile)
 }
 
 
@@ -139,15 +212,30 @@ plot_download_handler <- function(plot_reactive, filename_base, input, prefix) {
 
     shiny::downloadHandler(
         filename = function() {
-            fmt <- input[[paste0(prefix, "_format")]]
+            fmt <- tolower(trimws(as.character(input[[paste0(prefix, "_format")]] %||% "png")[[1L]]))
+            if (!fmt %in% c("png", "tiff", "jpeg", "pdf", "svg")) {
+                fmt <- "png"
+            }
             paste0(filename_base, "_", Sys.Date(), ".", fmt)
         },
         content = function(file) {
-            plt <- plot_reactive()
-            fmt <- input[[paste0(prefix, "_format")]]
-            w   <- input[[paste0(prefix, "_width")]]
-            h   <- input[[paste0(prefix, "_height")]]
-            res <- as.numeric(input[[paste0(prefix, "_res")]])
+            plt <- tryCatch(plot_reactive(), error = function(e) NULL)
+            if (is.null(plt)) {
+                msg <- "Nothing to download yet: generate the plot first."
+                shiny::showNotification(msg, type = "warning", duration = 8)
+                stop(msg, call. = FALSE)
+            }
+            fmt <- input[[paste0(prefix, "_format")]] %||% "png"
+            w   <- suppressWarnings(as.numeric(input[[paste0(prefix, "_width")]]))
+            h   <- suppressWarnings(as.numeric(input[[paste0(prefix, "_height")]]))
+            res <- suppressWarnings(as.numeric(input[[paste0(prefix, "_res")]]))
+            if (length(w) != 1L || !is.finite(w) || w <= 0 ||
+                length(h) != 1L || !is.finite(h) || h <= 0 ||
+                length(res) != 1L || !is.finite(res) || res <= 0) {
+                msg <- "Enter positive numbers for plot width, height, and resolution before downloading."
+                shiny::showNotification(msg, type = "error", duration = 10)
+                stop(msg, call. = FALSE)
+            }
 
             write_plot_file(
                 plot = plt,

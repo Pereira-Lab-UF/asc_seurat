@@ -24,10 +24,12 @@ Running trajectory inference
 ----------------------------
 
 The Trajectory Inference tab takes a clustered Seurat object as input.
-You can load it in two ways:
+You can provide it either directly from the current session or from an RDS file:
 
-- **Upload from browser** — the default and most convenient option for
-  moderate-sized objects.
+- **Single Sample tab / Integration tab / Demo tab** — uses the current
+  clustered (or subsetted) Seurat object directly in memory without
+  downloading and re-uploading an RDS file.
+- **Upload from browser** — upload a saved Seurat ``.rds`` file from your computer.
 - **Path on this computer/server** — best for very large RDS files, where
   the browser upload limit is a concern. Relative paths are resolved
   against the working directory shown beneath the input.

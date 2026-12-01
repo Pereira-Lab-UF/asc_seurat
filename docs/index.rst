@@ -2,7 +2,7 @@ Asc-Seurat documentation
 ========================
 
 **Asc-Seurat** is a web application for single-cell RNA-seq analysis,
-built around `Seurat v5 <https://satijalab.org/seurat/>`_. It walks you
+built around `Seurat v6 <https://satijalab.org/seurat/>`_. It walks you
 through the full scRNA-seq workflow — quality control, normalization,
 clustering, differential expression, trajectory inference, cell-type
 annotation, and publication-ready visualization — without writing any

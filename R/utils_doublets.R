@@ -2,9 +2,10 @@
 #'
 #' @param obj A Seurat object.
 #' @param sample_col Optional metadata column identifying separate samples.
+#' @param seed Integer random seed for reproducible doublet simulation.
 #' @return The Seurat object with scDblFinder metadata columns.
 #' @keywords internal
-detect_doublets <- function(obj, sample_col = NULL) {
+detect_doublets <- function(obj, sample_col = NULL, seed = 1L) {
     if (!requireNamespace("scDblFinder", quietly = TRUE)) {
         stop(
             "Package 'scDblFinder' is not installed. Install with: BiocManager::install('scDblFinder')",
@@ -37,6 +38,17 @@ detect_doublets <- function(obj, sample_col = NULL) {
         suppressPackageStartupMessages(attachNamespace("SummarizedExperiment"))
         on.exit(detach("package:SummarizedExperiment", character.only = TRUE), add = TRUE)
     }
+
+    has_seed <- exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
+    old_seed <- if (has_seed) get(".Random.seed", envir = .GlobalEnv, inherits = FALSE) else NULL
+    on.exit({
+        if (has_seed) {
+            assign(".Random.seed", old_seed, envir = .GlobalEnv)
+        } else if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
+            rm(".Random.seed", envir = .GlobalEnv)
+        }
+    }, add = TRUE)
+    set.seed(as.integer(seed))
 
     sce <- scDblFinder::scDblFinder(
         sce,

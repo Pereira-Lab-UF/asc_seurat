@@ -385,6 +385,14 @@ mod_clustering_server <- function(id, norm_result) {
         }
 
         prepare_subset_for_reclustering <- function(obj) {
+            # Reset to RNA and drop stale SCT assay so subset renormalization
+            # and cell-cycle scoring operate on full RNA counts.
+            if ("RNA" %in% names(obj@assays)) {
+                SeuratObject::DefaultAssay(obj) <- "RNA"
+                if ("SCT" %in% names(obj@assays)) {
+                    obj[["SCT"]] <- NULL
+                }
+            }
             # JoinLayers() keeps counts.<s>/data.<s> next to the joined layers
             # when only one sample remains, so drop those copies.
             obj <- tryCatch(
@@ -470,6 +478,16 @@ mod_clustering_server <- function(id, norm_result) {
             }
             req(obj_for_clustering)
 
+            resolution <- suppressWarnings(as.numeric(input$resolution))
+            if (length(resolution) != 1L || !is.finite(resolution) || resolution <= 0) {
+                showNotification(
+                    "Enter a positive numeric clustering resolution before running Clustering.",
+                    type = "error",
+                    duration = 10
+                )
+                return(invisible(NULL))
+            }
+
             tryCatch(
                 withProgress(message = "Clustering...", value = 0.3, {
                     reduction <- default_reduction(obj_for_clustering)
@@ -487,7 +505,7 @@ mod_clustering_server <- function(id, norm_result) {
                     obj <- run_clustering(
                         obj = obj_for_clustering,
                         dims = seq_len(n_dims),
-                        resolution = input$resolution,
+                        resolution = resolution,
                         run_tsne = tsne_requested && single_sample,
                         reduction = reduction
                     )
@@ -636,22 +654,37 @@ mod_clustering_server <- function(id, norm_result) {
 
         observeEvent(input$apply_rename, {
             req(active_obj())
-            obj <- active_obj()
-            clusters <- levels(Idents(obj))
-            new_names <- vapply(seq_along(clusters), function(i) {
-                value <- input[[paste0("rename_", i)]]
-                if (is.null(value) || !nzchar(trimws(value))) {
-                    clusters[[i]]
-                } else {
-                    trimws(value)
-                }
-            }, character(1))
-            names(new_names) <- clusters
+            tryCatch({
+                obj <- active_obj()
+                clusters <- levels(Idents(obj))
+                new_names <- vapply(seq_along(clusters), function(i) {
+                    value <- input[[paste0("rename_", i)]]
+                    if (is.null(value) || !nzchar(trimws(value))) {
+                        clusters[[i]]
+                    } else {
+                        trimws(value)
+                    }
+                }, character(1))
+                names(new_names) <- clusters
 
-            obj <- do.call(Seurat::RenameIdents, c(list(object = obj), as.list(new_names)))
-            obj$seurat_clusters <- as.character(Idents(obj))
-            state_obj(obj)
-            showNotification("Cluster names updated.", type = "message", duration = 5)
+                # Map identities directly rather than via do.call(RenameIdents, ...),
+                # which fails if a cluster is named "object".
+                current_idents <- as.character(Idents(obj))
+                renamed <- unname(new_names[current_idents])
+                renamed[is.na(renamed)] <- current_idents[is.na(renamed)]
+                renamed_factor <- factor(renamed, levels = unique(unname(new_names)))
+                names(renamed_factor) <- colnames(obj)
+                Idents(obj) <- renamed_factor
+                obj$seurat_clusters <- as.character(Idents(obj))
+                state_obj(obj)
+                showNotification("Cluster names updated.", type = "message", duration = 5)
+            }, error = function(e) {
+                showNotification(
+                    paste0("Could not rename clusters: ", conditionMessage(e)),
+                    type = "error",
+                    duration = 10
+                )
+            })
         })
 
         output$umap_clusters <- renderPlot({
@@ -745,21 +778,12 @@ mod_clustering_server <- function(id, norm_result) {
             obj <- active_obj()
             sample_col <- sample_metadata_col(obj)
             req(!is.null(sample_col), "umap" %in% names(obj@reductions))
-            group_col <- if ("seurat_clusters" %in% colnames(obj@meta.data)) {
-                "seurat_clusters"
-            } else {
-                NULL
-            }
-            plot_args <- list(
+            Seurat::DimPlot(
                 object = obj,
                 reduction = "umap",
                 split.by = sample_col,
                 label = TRUE
-            )
-            if (!is.null(group_col)) {
-                plot_args$group.by <- group_col
-            }
-            do.call(Seurat::DimPlot, plot_args) +
+            ) +
                 ggplot2::labs(color = "Cluster")
         }, height = function() 520, width = function() plot_width("sample_split_umap"))
 
@@ -778,12 +802,15 @@ mod_clustering_server <- function(id, norm_result) {
             sample_col <- sample_metadata_col(obj)
             if (!is.null(sample_col)) {
                 sample_values <- as.character(obj[[sample_col]][, 1])
+                sample_values[is.na(sample_values) | !nzchar(trimws(sample_values))] <- "(NA)"
                 sample_counts <- as.data.frame.matrix(table(clusters, sample_values))
-                sample_counts <- sample_counts[cluster_levels, , drop = FALSE]
-                sample_counts[is.na(sample_counts)] <- 0L
-                sample_counts[] <- lapply(sample_counts, as.integer)
-                colnames(sample_counts) <- paste0(colnames(sample_counts), " (n of cells)")
-                df <- cbind(df, sample_counts)
+                if (ncol(sample_counts) > 0L) {
+                    sample_counts <- sample_counts[cluster_levels, , drop = FALSE]
+                    sample_counts[is.na(sample_counts)] <- 0L
+                    sample_counts[] <- lapply(sample_counts, as.integer)
+                    colnames(sample_counts) <- paste0(colnames(sample_counts), " (n of cells)")
+                    df <- cbind(df, sample_counts)
+                }
             }
             df[["Total (n of cells)"]] <- as.integer(cluster_counts)
             rownames(df) <- NULL
@@ -832,9 +859,21 @@ mod_clustering_server <- function(id, norm_result) {
                     ),
                     add = TRUE
                 )
-                save_download_rds(active_obj(), file)
+                obj <- download_content_or_stop(active_obj, "Clustering")
+                tryCatch(
+                    save_download_rds(obj, file),
+                    error = function(e) {
+                        showNotification(
+                            paste0("Could not save clustered object: ", conditionMessage(e)),
+                            type = "error",
+                            duration = 10
+                        )
+                        stop(e)
+                    }
+                )
             }
         )
+        shiny::outputOptions(output, "download_rds", suspendWhenHidden = FALSE)
 
         # Download UMAP
         output$download_umap <- plot_download_handler(

@@ -1,25 +1,89 @@
+#' Configure Seurat v6 Native Multithreading
+#'
+#' Enables Seurat v6's native C++ multithreading via `Seurat::setThreads()` when
+#' available. Respects an explicit `threads` argument, the `ASCSEURAT_THREADS`
+#' environment variable, or a container-aware default (half of available cores,
+#' capped at 8). On Seurat versions without `setThreads()`, returns `1L`
+#' silently.
+#'
+#' @param threads Optional positive integer thread count, or `NULL` to
+#'   auto-configure.
+#' @return Invisibly, the active thread count.
+#' @keywords internal
+configure_seurat_threads <- function(threads = NULL) {
+    if (!exists("setThreads", envir = asNamespace("Seurat"), inherits = FALSE)) {
+        return(invisible(1L))
+    }
+    set_fn <- get("setThreads", envir = asNamespace("Seurat"), inherits = FALSE)
+    get_fn <- if (exists("getThreads", envir = asNamespace("Seurat"), inherits = FALSE)) {
+        get("getThreads", envir = asNamespace("Seurat"), inherits = FALSE)
+    } else {
+        NULL
+    }
+
+    if (is.null(threads)) {
+        env_val <- trimws(Sys.getenv("ASCSEURAT_THREADS", ""))
+        if (nzchar(env_val)) {
+            parsed <- suppressWarnings(as.integer(env_val))
+            if (length(parsed) == 1L && is.finite(parsed) && parsed >= 1L) {
+                threads <- parsed
+            }
+        }
+    }
+
+    if (is.null(threads)) {
+        avail <- if (requireNamespace("parallelly", quietly = TRUE)) {
+            suppressWarnings(as.integer(parallelly::availableCores()))
+        } else {
+            suppressWarnings(as.integer(parallel::detectCores(logical = FALSE)))
+        }
+        if (length(avail) == 1L && is.finite(avail) && avail >= 2L) {
+            threads <- max(1L, min(as.integer(floor(avail / 2L)), 8L))
+        } else {
+            threads <- 1L
+        }
+    } else {
+        parsed <- suppressWarnings(as.integer(threads[[1L]]))
+        threads <- if (length(parsed) == 1L && is.finite(parsed) && parsed >= 1L) {
+            parsed
+        } else {
+            1L
+        }
+    }
+
+    tryCatch(set_fn(threads), error = function(e) NULL)
+    active <- if (!is.null(get_fn)) {
+        tryCatch(as.integer(get_fn()), error = function(e) threads)
+    } else {
+        threads
+    }
+    invisible(active)
+}
+
+
 #' Run QC on a Seurat Object
 #'
 #' Adds percentage mitochondrial content and filters cells.
 #'
 #' @param obj A Seurat object.
 #' @param mito_pattern Character. Regex to identify mitochondrial genes.
-#' @param min_features Integer. Min genes per cell.
-#' @param max_features Integer. Max genes per cell.
-#' @param max_mito_pct Numeric. Max mitochondrial percentage.
+#' @param min_features Integer. Min genes per cell (inclusive).
+#' @param max_features Integer. Max genes per cell (inclusive).
+#' @param max_mito_pct Numeric. Max mitochondrial percentage (inclusive).
 #' @return A filtered Seurat object.
 #' @keywords internal
 run_qc_filter <- function(obj, mito_pattern = "^MT-",
                           min_features = 200, max_features = Inf,
                           max_mito_pct = 5) {
-    # Calculate mito percentage
-    obj[["percent.mt"]] <- PercentageFeatureSet(obj, pattern = mito_pattern)
+    # Calculate mito percentage on RNA when present
+    mito_assay <- if ("RNA" %in% names(obj@assays)) "RNA" else SeuratObject::DefaultAssay(obj)
+    obj[["percent.mt"]] <- PercentageFeatureSet(obj, pattern = mito_pattern, assay = mito_assay)
 
-    # Filter
+    # Inclusive bounds so max_mito_pct = 0 retains cells with percent.mt == 0.
     obj <- subset(obj,
-                  subset = nFeature_RNA > min_features &
-                      nFeature_RNA < max_features &
-                      percent.mt < max_mito_pct)
+                  subset = nFeature_RNA >= min_features &
+                      nFeature_RNA <= max_features &
+                      percent.mt <= max_mito_pct)
 
     message("After filtering: ", ncol(obj), " cells remain.")
     return(obj)
@@ -38,6 +102,8 @@ run_qc_filter <- function(obj, mito_pattern = "^MT-",
 #' @param score_cell_cycle Logical. Whether to score cell-cycle phase.
 #' @param cc_organism Character. "human" or "mouse" for cell-cycle genes.
 #' @param regress_cc Logical. Whether to regress out cell-cycle scores.
+#' @param npcs Integer. Target number of principal components to compute
+#'   (default 50; capped to available cells and variable features).
 #' @return A normalized Seurat object with PCA computed. The regressed
 #'   variables are recorded in `obj@misc$ascseurat_scale_regress`, the number
 #'   of cells scaled in `obj@misc$ascseurat_scale_cells` and the arguments in
@@ -49,7 +115,8 @@ run_normalization <- function(obj, method = "lognorm",
                               vars_to_regress = NULL,
                               score_cell_cycle = FALSE,
                               cc_organism = "human",
-                              regress_cc = FALSE) {
+                              regress_cc = FALSE,
+                              npcs = 50L) {
     # Kept in misc so a reanalyzed subset can repeat the same normalization.
     normalization_record <- list(
         method = method,
@@ -70,8 +137,21 @@ run_normalization <- function(obj, method = "lognorm",
                 lower <- tolower(values)
                 paste0(toupper(substring(lower, 1, 1)), substring(lower, 2))
             }
-            s_genes <- to_title_case(s_genes)
-            g2m_genes <- to_title_case(g2m_genes)
+            # Include official MGI symbols for human genes whose mouse ortholog
+            # symbol differs from Title Case, while keeping Title Case aliases
+            # for legacy annotations.
+            mouse_overrides <- c(
+                MLF1IP = "Cenpu",
+                FAM64A = "Pimreg",
+                HN1 = "Jpt1"
+            )
+            map_mouse <- function(genes) {
+                mapped <- to_title_case(genes)
+                extra <- unname(mouse_overrides[intersect(genes, names(mouse_overrides))])
+                unique(c(mapped, extra))
+            }
+            s_genes <- map_mouse(s_genes)
+            g2m_genes <- map_mouse(g2m_genes)
         }
 
         s_genes <- intersect(s_genes, rownames(target_obj))
@@ -94,6 +174,11 @@ run_normalization <- function(obj, method = "lognorm",
 
     if (method == "sctransform") {
         message("Running SCTransform v2...")
+        # Always score cell cycle and fit SCTransform from the RNA assay rather
+        # than a stale SCT assay carried over from an uploaded or subset object.
+        if ("RNA" %in% names(obj@assays)) {
+            SeuratObject::DefaultAssay(obj) <- "RNA"
+        }
         if (isTRUE(score_cell_cycle)) {
             temp_obj <- NormalizeData(obj, normalization.method = "LogNormalize",
                                       scale.factor = scale_factor, verbose = FALSE)
@@ -139,9 +224,13 @@ run_normalization <- function(obj, method = "lognorm",
 
     # PCA
     message("Running PCA...")
-    # Small subsets cannot support the default 50 PCs.
-    npcs <- min(50L, ncol(obj) - 1L, length(SeuratObject::VariableFeatures(obj)) - 1L)
-    obj <- RunPCA(obj, npcs = npcs, verbose = FALSE)
+    requested_npcs <- suppressWarnings(as.integer(npcs[[1L]]))
+    if (length(requested_npcs) != 1L || is.na(requested_npcs) || requested_npcs < 2L) {
+        requested_npcs <- 50L
+    }
+    # Small subsets cannot support the full requested PC count.
+    npcs_actual <- min(requested_npcs, ncol(obj) - 1L, length(SeuratObject::VariableFeatures(obj)) - 1L)
+    obj <- RunPCA(obj, npcs = npcs_actual, verbose = FALSE)
 
     # Batch correction carried in the object (e.g. an integrated .rds) does not
     # match the new PCA; run_integration() adds it back after normalizing.
@@ -250,6 +339,10 @@ run_integration <- function(obj, method = "rpca", dims = 1:30,
 
     # run_normalization() already runs PCA; neighbors and UMAP are computed by
     # run_clustering() with the PCs chosen for clustering.
+    target_npcs <- max(50L, suppressWarnings(max(as.integer(dims), na.rm = TRUE)))
+    if (!is.finite(target_npcs) || target_npcs < 2L) {
+        target_npcs <- 50L
+    }
     if (method == "harmony") {
         message("Integrating with Harmony...")
         if (!requireNamespace("harmony", quietly = TRUE)) {
@@ -260,7 +353,8 @@ run_integration <- function(obj, method = "rpca", dims = 1:30,
             obj,
             method = normalization_method,
             nfeatures = nfeatures,
-            scale_factor = scale_factor
+            scale_factor = scale_factor,
+            npcs = target_npcs
         )
         obj <- harmony::RunHarmony(
             obj,
@@ -274,7 +368,8 @@ run_integration <- function(obj, method = "rpca", dims = 1:30,
             obj,
             method = normalization_method,
             nfeatures = nfeatures,
-            scale_factor = scale_factor
+            scale_factor = scale_factor,
+            npcs = target_npcs
         )
 
         integration_assay <- if (identical(normalization_method, "sctransform") &&

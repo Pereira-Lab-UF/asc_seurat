@@ -425,3 +425,65 @@ test_that("the browser hides DE results and their download once they are cleared
     )
     expect_true(app$get_js("Shiny.shinyapp.isConnected()"))
 })
+
+test_that("DE compare rejects overlapping clusters and pval_cutoff = 1 is accepted", {
+    obj <- clustered_fixture()
+    clusters <- levels(SeuratObject::Idents(obj))
+    notifications <- local_de_notifications()
+
+    shiny::testServer(
+        ascseurat::mod_de_server,
+        args = list(seurat_obj = shiny::reactive(obj), allow_conserved = TRUE),
+        {
+            session$setInputs(
+                de_type = "compare",
+                cluster_1 = clusters[[1]],
+                cluster_2 = c(clusters[[1]], clusters[[2]]),
+                test_use = "wilcox",
+                pval_cutoff = 1,
+                logfc_threshold = 0,
+                min_pct = 0,
+                only_pos = FALSE,
+                run_de = 1
+            )
+            expect_false(session$isClosed())
+            expect_match(notifications(), "cannot also be selected in Cluster 2", all = FALSE)
+
+            session$setInputs(cluster_2 = clusters[[2]], run_de = 2)
+            expect_s3_class(markers(), "data.frame")
+            expect_gt(nrow(markers()), 0)
+        }
+    )
+})
+
+test_that("conserved markers require at least 3 non-cluster cells per group", {
+    obj <- clustered_fixture()
+    cluster <- largest_cluster(obj)
+    in_clust <- as.character(SeuratObject::Idents(obj)) == cluster
+    # Put all non-cluster cells into s1 so s2 has 0 non-cluster cells.
+    obj$grp <- "s1"
+    in_idx <- which(in_clust)
+    obj$grp[in_idx[seq_len(floor(length(in_idx) / 2))]] <- "s2"
+    notifications <- local_de_notifications()
+
+    shiny::testServer(
+        ascseurat::mod_de_server,
+        args = list(seurat_obj = shiny::reactive(obj), allow_conserved = TRUE),
+        {
+            session$setInputs(
+                de_type = "conserved",
+                cluster_1 = cluster,
+                conserved_grouping = "grp",
+                test_use = "wilcox",
+                pval_cutoff = 0.05,
+                logfc_threshold = 0.25,
+                min_pct = 0.1,
+                only_pos = TRUE,
+                run_de = 1
+            )
+            expect_false(session$isClosed())
+            expect_error(markers(), class = "shiny.silent.error")
+            expect_match(notifications(), "non-cluster cells", all = FALSE)
+        }
+    )
+})

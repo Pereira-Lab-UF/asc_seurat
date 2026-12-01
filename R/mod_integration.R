@@ -23,7 +23,7 @@ mod_integration_ui <- function(id) {
                     data_path_help(),
                     numericInput(ns("n_samples"),
                                  "Number of samples",
-                                 value = 2, min = 1, max = 24, step = 1),
+                                 value = 2, min = 2, max = 24, step = 1),
                     uiOutput(ns("sample_table_ui"))
                 )
             ),
@@ -39,7 +39,7 @@ mod_integration_ui <- function(id) {
                     radioButtons(ns("int_method"),
                                  "Method:",
                                  choices = list(
-                                     "RPCA (Seurat v5)" = "rpca",
+                                     "RPCA (Seurat v6)" = "rpca",
                                      "Harmony" = "harmony"
                                  ),
                                  selected = "rpca"),
@@ -159,6 +159,9 @@ mod_integration_server <- function(id) {
         # Counts read for the QC preview are reused when the samples are
         # loaded for integration, so each sample is read from disk once.
         preview_counts <- new.env(parent = emptyenv())
+        session$onSessionEnded(function() {
+            rm(list = ls(preview_counts, all.names = TRUE), envir = preview_counts)
+        })
         reusable_count_formats <- c("10x_dir", "10x_h5", "csv", "tsv")
 
         qc_defaults <- list(
@@ -179,21 +182,25 @@ mod_integration_server <- function(id) {
             value
         }
 
-        qc_input_value <- function(id, default, numeric = FALSE) {
+        qc_input_value <- function(id, default, numeric = FALSE, allow_na = FALSE) {
             value <- input[[id]]
-            if (is.null(value) || length(value) == 0 ||
-                (is.character(value) && !nzchar(trimws(value)))) {
+            if (is.null(value) || length(value) == 0) {
+                value <- default
+            } else if (!isTRUE(numeric) && is.character(value) && !nzchar(trimws(value))) {
                 value <- default
             }
             if (isTRUE(numeric)) {
                 value <- suppressWarnings(as.numeric(value))
+                if (!isTRUE(allow_na) && (length(value) != 1 || !is.finite(value))) {
+                    value <- default
+                }
             } else {
                 value <- trimws(as.character(value))
             }
             value
         }
 
-        sanitize_qc_config <- function(config) {
+        sanitize_qc_config <- function(config, fill_invalid_numeric = TRUE) {
             for (col in names(qc_defaults)) {
                 if (!col %in% colnames(config)) {
                     config[[col]] <- qc_defaults[[col]]
@@ -201,12 +208,14 @@ mod_integration_server <- function(id) {
             }
 
             config$mito_pattern <- trimws(as.character(config$mito_pattern))
-            config$mito_pattern[!nzchar(config$mito_pattern)] <- qc_defaults$mito_pattern
+            config$mito_pattern[is.na(config$mito_pattern) | !nzchar(config$mito_pattern)] <- qc_defaults$mito_pattern
 
             for (col in c("min_genes", "max_genes", "max_mito")) {
                 config[[col]] <- suppressWarnings(as.numeric(config[[col]]))
-                invalid <- is.na(config[[col]]) | !is.finite(config[[col]])
-                config[[col]][invalid] <- qc_defaults[[col]]
+                if (isTRUE(fill_invalid_numeric)) {
+                    invalid <- is.na(config[[col]]) | !is.finite(config[[col]])
+                    config[[col]][invalid] <- qc_defaults[[col]]
+                }
             }
 
             config
@@ -332,7 +341,7 @@ mod_integration_server <- function(id) {
         }
 
         apply_qc_inputs <- function(config) {
-            config <- sanitize_qc_config(config)
+            config <- sanitize_qc_config(config, fill_invalid_numeric = FALSE)
             for (i in seq_len(nrow(config))) {
                 config$mito_pattern[[i]] <- qc_input_value(
                     paste0("qc_mito_pattern_", i),
@@ -341,20 +350,23 @@ mod_integration_server <- function(id) {
                 config$min_genes[[i]] <- qc_input_value(
                     paste0("qc_min_genes_", i),
                     config$min_genes[[i]],
-                    numeric = TRUE
+                    numeric = TRUE,
+                    allow_na = TRUE
                 )
                 config$max_genes[[i]] <- qc_input_value(
                     paste0("qc_max_genes_", i),
                     config$max_genes[[i]],
-                    numeric = TRUE
+                    numeric = TRUE,
+                    allow_na = TRUE
                 )
                 config$max_mito[[i]] <- qc_input_value(
                     paste0("qc_max_mito_", i),
                     config$max_mito[[i]],
-                    numeric = TRUE
+                    numeric = TRUE,
+                    allow_na = TRUE
                 )
             }
-            sanitize_qc_config(config)
+            sanitize_qc_config(config, fill_invalid_numeric = FALSE)
         }
 
         input_version_key <- function(resolved_path) {
@@ -698,7 +710,7 @@ mod_integration_server <- function(id) {
                 stop("Each sample_name must be unique.", call. = FALSE)
             }
 
-            config <- sanitize_qc_config(config)
+            config <- sanitize_qc_config(config, fill_invalid_numeric = FALSE)
             resolved_paths <- validate_sample_paths(config)
 
             setProgress(0.2, message = "Loading individual samples...")
@@ -711,10 +723,17 @@ mod_integration_server <- function(id) {
                 max_mito <- config$max_mito[[i]]
                 mito <- config$mito_pattern[[i]]
 
-                if (min_genes < 0 || max_genes < 0 || max_genes <= min_genes) {
+                if (!is.finite(min_genes) || !is.finite(max_genes) || !is.finite(max_mito)) {
+                    stop(
+                        "QC thresholds for sample '", sample_name,
+                        "' must all be numeric (enter Min genes, Max genes, and Max mito %).",
+                        call. = FALSE
+                    )
+                }
+                if (min_genes < 0 || max_genes < 0 || max_genes < min_genes) {
                     stop(
                         "QC gene thresholds for sample '", sample_name,
-                        "' must satisfy 0 <= min_genes < max_genes.",
+                        "' must satisfy 0 <= min_genes <= max_genes.",
                         call. = FALSE
                     )
                 }
@@ -747,8 +766,13 @@ mod_integration_server <- function(id) {
                 }
                 rm(counts)
 
+                mito_assay <- if ("RNA" %in% names(data@assays)) {
+                    "RNA"
+                } else {
+                    SeuratObject::DefaultAssay(data)
+                }
                 mito_genes <- if (nzchar(trimws(mito))) {
-                    grep(mito, rownames(data), value = TRUE)
+                    grep(mito, rownames(data[[mito_assay]]), value = TRUE)
                 } else {
                     character()
                 }
@@ -757,18 +781,37 @@ mod_integration_server <- function(id) {
                     pattern = mito,
                     genes = mito_genes
                 )
-                data[["percent.mt"]] <- if (length(mito_genes)) {
-                    PercentageFeatureSet(data, pattern = mito)
-                } else {
-                    0
+                if (nzchar(trimws(mito))) {
+                    data[["percent.mt"]] <- if (length(mito_genes)) {
+                        PercentageFeatureSet(data, pattern = mito, assay = mito_assay)
+                    } else {
+                        0
+                    }
+                } else if (!"percent.mt" %in% colnames(data@meta.data)) {
+                    data[["percent.mt"]] <- 0
                 }
 
-                data <- subset(
-                    data,
-                    subset = nFeature_RNA > min_genes &
-                        nFeature_RNA < max_genes &
-                        percent.mt < max_mito
-                )
+                meta <- data@meta.data
+                keep <- rep(TRUE, nrow(meta))
+                names(keep) <- rownames(meta)
+                if ("nFeature_RNA" %in% colnames(meta)) {
+                    keep <- keep &
+                        meta$nFeature_RNA >= min_genes &
+                        meta$nFeature_RNA <= max_genes
+                }
+                if ("percent.mt" %in% colnames(meta)) {
+                    keep <- keep & meta$percent.mt <= max_mito
+                }
+                keep[is.na(keep)] <- FALSE
+                cells_to_keep <- names(keep)[keep]
+                if (!length(cells_to_keep)) {
+                    stop(
+                        "No cells remain for sample '", sample_name,
+                        "' after applying its QC thresholds.",
+                        call. = FALSE
+                    )
+                }
+                data <- subset(data, cells = cells_to_keep)
 
                 extra_cols <- setdiff(
                     colnames(config),
@@ -1018,16 +1061,36 @@ mod_integration_server <- function(id) {
             }
 
             cells <- colnames(obj)[keep & !is.na(keep)]
-            if (!length(cells)) {
+            if (length(cells) < 10L) {
                 showNotification(
-                    "No cells remain after applying the integration filter.",
+                    if (!length(cells)) {
+                        "No cells remain after applying the integration filter."
+                    } else {
+                        paste0(
+                            "Only ", length(cells),
+                            " cells remain after applying the integration filter; at least 10 cells are required."
+                        )
+                    },
                     type = "error",
                     duration = 8
                 )
                 return(invisible(NULL))
             }
 
-            filtered <- subset(obj, cells = cells)
+            filtered <- tryCatch(
+                subset(obj, cells = cells),
+                error = function(e) {
+                    showNotification(
+                        paste0("Integration filter failed: ", conditionMessage(e)),
+                        type = "error",
+                        duration = 10
+                    )
+                    NULL
+                }
+            )
+            if (is.null(filtered)) {
+                return(invisible(NULL))
+            }
             attr(filtered, "ascseurat_mito_targets") <-
                 attr(obj, "ascseurat_mito_targets", exact = TRUE)
             attr(filtered, "ascseurat_default_reduction") <-
@@ -1040,9 +1103,12 @@ mod_integration_server <- function(id) {
             )
             filtered_obj(filtered)
             showNotification(
-                paste0("Integration filter retained ", ncol(filtered), " of ", ncol(obj), " cells."),
+                paste0(
+                    "Integration filter retained ", ncol(filtered), " of ", ncol(obj),
+                    " cells (using the existing integrated reduction without recomputing PCA/integration)."
+                ),
                 type = "message",
-                duration = 6
+                duration = 8
             )
         })
 
@@ -1113,7 +1179,7 @@ mod_integration_server <- function(id) {
             req(active_integrated_obj())
             obj <- active_integrated_obj()
             req("pca" %in% names(obj@reductions))
-            max_dims <- min(50, ncol(Seurat::Embeddings(obj, "pca")))
+            max_dims <- min(100L, ncol(Seurat::Embeddings(obj, "pca")))
             old_par <- graphics::par(no.readonly = TRUE)
             on.exit(graphics::par(old_par), add = TRUE)
             graphics::par(mar = c(4.5, 4.5, 1.5, 1))
@@ -1130,12 +1196,21 @@ mod_integration_server <- function(id) {
                     ),
                     add = TRUE
                 )
-                save_download_rds(
-                    download_content_or_stop(active_integrated_obj, "Load & Integrate"),
-                    file
+                obj <- download_content_or_stop(active_integrated_obj, "Load & Integrate")
+                tryCatch(
+                    save_download_rds(obj, file),
+                    error = function(e) {
+                        showNotification(
+                            paste0("Could not save integrated object: ", conditionMessage(e)),
+                            type = "error",
+                            duration = 10
+                        )
+                        stop(e)
+                    }
                 )
             }
         )
+        shiny::outputOptions(output, "download_int_rds", suspendWhenHidden = FALSE)
 
         return(list(
             obj = active_integrated_obj,

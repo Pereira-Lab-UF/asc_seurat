@@ -495,3 +495,64 @@ test_that("expression plot downloads are hidden once the plots are cleared", {
     app$wait_for_js(sprintf("!%s", visible), timeout = 60000)
     expect_false(app$get_js(visible))
 })
+
+test_that("DE-to-visualization breaks p_val_adj ties by |avg_log2FC| and ranks conserved/roc markers", {
+    obj <- clustered_fixture()
+    genes <- head(rownames(obj), 4)
+    tied_markers <- data.frame(
+        gene = genes,
+        cluster = "0",
+        p_val_adj = c(0, 0, 0, 0.01),
+        avg_log2FC = c(0.2, 3.5, -2.0, 5.0),
+        stringsAsFactors = FALSE
+    )
+
+    shiny::testServer(
+        ascseurat::mod_visualization_server,
+        args = list(
+            seurat_obj = shiny::reactive(obj),
+            markers_de = shiny::reactive(tied_markers)
+        ),
+        {
+            session$setInputs(
+                marker_source = "de_results",
+                de_cluster = "0",
+                top_n_genes = 2
+            )
+            expect_identical(active_genes(), c(genes[[2]], genes[[3]]))
+        }
+    )
+
+    roc_markers <- data.frame(
+        gene = genes,
+        cluster = "0",
+        myAUC = c(0.6, 0.95, 0.8, 0.7),
+        stringsAsFactors = FALSE
+    )
+    shiny::testServer(
+        ascseurat::mod_visualization_server,
+        args = list(
+            seurat_obj = shiny::reactive(obj),
+            markers_de = shiny::reactive(roc_markers)
+        ),
+        {
+            session$setInputs(
+                marker_source = "de_results",
+                de_cluster = "0",
+                top_n_genes = 2
+            )
+            expect_identical(active_genes(), c(genes[[2]], genes[[3]]))
+        }
+    )
+})
+
+test_that("ensure_expression_layer drops constant regress_vars instead of crashing ScaleData", {
+    obj <- clustered_fixture()
+    obj$constant_cov <- 1
+    obj@misc$ascseurat_scale_regress <- c("constant_cov")
+    obj@misc$ascseurat_scale_cells <- ncol(obj) - 1L
+
+    out <- ascseurat:::ensure_expression_layer(obj, head(rownames(obj), 3), layer = "scale.data")
+    expect_s4_class(out, "Seurat")
+    expect_true("scale.data" %in% SeuratObject::Layers(out[[SeuratObject::DefaultAssay(out)]]))
+})

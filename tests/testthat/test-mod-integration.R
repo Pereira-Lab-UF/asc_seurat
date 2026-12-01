@@ -574,3 +574,29 @@ test_that("the integration summary falls back to the selected method", {
         expect_no_match(summary, "PCs for integration", fixed = TRUE)
     })
 })
+
+test_that("integration refuses blank QC thresholds and preserves RDS percent.mt when pattern is blank", {
+    root <- withr::local_tempdir()
+    obj <- demo_fixture()[, 1:100]
+    obj[["percent.mt"]] <- 2.5
+    rds_path <- file.path(root, "s1.rds")
+    saveRDS(obj, rds_path)
+    local_mocked_integration(n_pcs = 10)
+    notes <- character()
+    testthat::local_mocked_bindings(
+        showNotification = function(ui, ...) {
+            notes <<- c(notes, as.character(ui))
+            invisible(NULL)
+        },
+        .package = "ascseurat"
+    )
+
+    shiny::testServer(ascseurat::mod_integration_server, {
+        do.call(session$setInputs, integration_inputs(rds_path))
+        session$setInputs(qc_max_genes_1 = NA, run_integration = 1)
+        expect_true(any(grepl("must all be numeric", notes)))
+
+        session$setInputs(qc_max_genes_1 = 1e6, qc_max_mito_1 = 100, run_integration = 2)
+        expect_true(all(active_integrated_obj()$percent.mt == 2.5))
+    })
+})

@@ -138,7 +138,7 @@ mod_celltype_annotation_ui <- function(id) {
 
 #' Prepare a Seurat Object for SingleR
 #'
-#' Joins split Seurat v5 assay layers and returns an expression matrix.
+#' Joins split Seurat v5/v6 assay layers and returns an expression matrix.
 #'
 #' @param obj A Seurat object.
 #' @return A list with `obj`, `expr_matrix`, and `assay`.
@@ -296,7 +296,17 @@ mod_celltype_annotation_server <- function(id,
                 mousernaseq = celldex::MouseRNAseqData(),
                 immgen = celldex::ImmGenData()
             )
-            saveRDS(ref, cache_file)
+            tmp_cache <- paste0(cache_file, ".tmp.", Sys.getpid(), ".", sample.int(1e6, 1L))
+            tryCatch({
+                saveRDS(ref, tmp_cache)
+                if (!file.rename(tmp_cache, cache_file)) {
+                    file.copy(tmp_cache, cache_file, overwrite = TRUE)
+                    unlink(tmp_cache)
+                }
+            }, error = function(e) {
+                unlink(tmp_cache)
+                warning("Could not write celldex cache file: ", conditionMessage(e), call. = FALSE)
+            })
             ref
         }
 
@@ -351,6 +361,9 @@ mod_celltype_annotation_server <- function(id,
                     )
 
                     obj$singler_label <- pred$labels
+                    if ("pruned.labels" %in% colnames(pred)) {
+                        obj$singler_pruned_label <- pred$pruned.labels
+                    }
                     annotated_obj(obj)
                     singler_result(pred)
                     tracked <- input$data_source %in% c("single", "integration")
@@ -399,16 +412,21 @@ mod_celltype_annotation_server <- function(id,
             req(annotated_obj())
             cluster_labels <- as.character(Idents(annotated_obj()))
             singler_labels <- as.character(annotated_obj()$singler_label)
+            singler_labels[is.na(singler_labels) | !nzchar(singler_labels)] <- "Unassigned"
             tab <- table(cluster = cluster_labels, label = singler_labels)
             modal_label <- apply(tab, 1, function(values) {
                 names(values)[which.max(values)]
             })
             modal_cells <- apply(tab, 1, max)
+            total_cells <- rowSums(tab)
+            pct_consensus <- round(100 * modal_cells / pmax(total_cells, 1), 1)
 
             df <- data.frame(
                 Cluster = names(modal_label),
                 Label = unname(modal_label),
                 Cells = as.integer(modal_cells),
+                Total_Cells = as.integer(total_cells),
+                Pct_Consensus = pct_consensus,
                 stringsAsFactors = FALSE
             )
             df
@@ -455,9 +473,21 @@ mod_celltype_annotation_server <- function(id,
         output$download_annotated <- downloadHandler(
             filename = function() paste0("annotated_singler_", Sys.Date(), ".rds"),
             content = function(file) {
-                save_download_rds(annotated_obj(), file)
+                obj <- download_content_or_stop(annotated_obj, "SingleR annotation")
+                tryCatch(
+                    save_download_rds(obj, file),
+                    error = function(e) {
+                        showNotification(
+                            paste0("Could not save annotated object: ", conditionMessage(e)),
+                            type = "error",
+                            duration = 10
+                        )
+                        stop(e)
+                    }
+                )
             }
         )
+        shiny::outputOptions(output, "download_annotated", suspendWhenHidden = FALSE)
 
         list(
             annotated_obj = reactive({

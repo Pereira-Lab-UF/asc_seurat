@@ -212,3 +212,36 @@ test_that("QC module drops its filtered object when the loaded data becomes unav
         }
     )
 })
+
+test_that("QC module uses inclusive bounds (max_mito = 0 keeps zero-mito cells) and refuses inverted bounds", {
+    obj <- demo_fixture()
+    obj[["percent.mt"]] <- 0
+    notes <- character()
+    testthat::local_mocked_bindings(
+        showNotification = function(ui, ...) {
+            notes <<- c(notes, as.character(ui))
+            invisible(NULL)
+        },
+        .package = "ascseurat"
+    )
+
+    shiny::testServer(
+        ascseurat::mod_qc_server,
+        args = list(seurat_obj = shiny::reactive(obj)),
+        {
+            suppressWarnings(session$setInputs(
+                filter_mode = "filter",
+                min_genes = 0,
+                max_genes = max(obj$nFeature_RNA, na.rm = TRUE),
+                max_mito = 0,
+                detect_doublets = FALSE,
+                apply_filter = 1
+            ))
+            expect_equal(ncol(filtered_obj()), ncol(obj))
+            expect_identical(output$qc_filtered_ready, "true")
+
+            session$setInputs(min_genes = 500, max_genes = 100, apply_filter = 2)
+            expect_true(any(grepl("Invalid QC thresholds", notes)))
+        }
+    )
+})

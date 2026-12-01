@@ -63,6 +63,13 @@ mod_advanced_plots_ui <- function(id) {
                                  selected = "stacked_vln"),
                     input_markers_file(ns("gene_list")),
                     radioButtons(
+                        ns("gene_list_header"),
+                        "File has header?",
+                        choices = list("Yes" = "Yes", "No" = "No"),
+                        selected = "Yes",
+                        inline = TRUE
+                    ),
+                    radioButtons(
                         ns("gene_count_mode"),
                         "Genes to plot:",
                         choices = list(
@@ -155,7 +162,17 @@ mod_advanced_plots_server <- function(id, seurat_obj_single = NULL,
                         )
                         return(NULL)
                     }
-                    load_seurat_rds(input$rds_file$datapath)
+                    tryCatch(
+                        load_seurat_rds(input$rds_file$datapath),
+                        error = function(e) {
+                            showNotification(
+                                paste0("Could not load Seurat RDS file: ", conditionMessage(e)),
+                                type = "error",
+                                duration = 10
+                            )
+                            NULL
+                        }
+                    )
                 },
                 single = {
                     current_obj(seurat_obj_single, "Single Sample")
@@ -201,8 +218,10 @@ mod_advanced_plots_server <- function(id, seurat_obj_single = NULL,
                 return(character())
             }
 
+            has_header <- !identical(input$gene_list_header, "No")
             genes_df <- read_uploaded_table(
                 input$gene_list$datapath,
+                header = has_header,
                 stringsAsFactors = FALSE
             )
             genes <- trimws(as.character(genes_df[[1]]))
@@ -519,6 +538,7 @@ mod_advanced_plots_server <- function(id, seurat_obj_single = NULL,
 
                 withProgress(message = "Generating per-gene plots...",
                              min = 0, max = length(genes), value = 0, {
+                    safe_names <- make_safe_filename_tokens(genes)
                     for (i in seq_along(genes)) {
                         gene <- genes[[i]]
                         dot_plot <- scCustomize::DotPlot_scCustom(
@@ -533,7 +553,7 @@ mod_advanced_plots_server <- function(id, seurat_obj_single = NULL,
                         )
 
                         ggplot2::ggsave(
-                            file.path(tmpdir, paste0("dotplot_", gene, ".png")),
+                            file.path(tmpdir, paste0("dotplot_", safe_names[[i]], ".png")),
                             dot_plot,
                             width = 12,
                             height = 10,
@@ -541,7 +561,7 @@ mod_advanced_plots_server <- function(id, seurat_obj_single = NULL,
                             dpi = 300
                         )
                         ggplot2::ggsave(
-                            file.path(tmpdir, paste0("violin_", gene, ".png")),
+                            file.path(tmpdir, paste0("violin_", safe_names[[i]], ".png")),
                             violin_plot,
                             width = 12,
                             height = 10,
@@ -553,10 +573,9 @@ mod_advanced_plots_server <- function(id, seurat_obj_single = NULL,
                     }
                 })
 
-                utils::zip(
+                create_flat_zip(
                     zipfile = file,
-                    files = list.files(tmpdir, full.names = TRUE),
-                    flags = "-j"
+                    files = list.files(tmpdir, full.names = TRUE)
                 )
             },
             contentType = "application/zip"

@@ -4,12 +4,14 @@
 \alias{detect_doublets}
 \title{Detect Doublets with scDblFinder}
 \usage{
-detect_doublets(obj, sample_col = NULL)
+detect_doublets(obj, sample_col = NULL, seed = 1L)
 }
 \arguments{
 \item{obj}{A Seurat object.}
 
 \item{sample_col}{Optional metadata column identifying separate samples.}
+
+\item{seed}{Integer random seed for reproducible doublet simulation.}
 }
 \value{
 The Seurat object with scDblFinder metadata columns.

@@ -1,10 +1,10 @@
-FROM rocker/r-ver:4.5.3 AS builder
+FROM rocker/r-ver:4.6.2 AS builder
 
 ARG TARGETARCH
 
 LABEL maintainer="Felipe Marques de Almeida <almeidafmarques@outlook.com>"
-LABEL description="Asc-Seurat v3: Interactive scRNA-seq analysis"
-LABEL version="3.0.10"
+LABEL description="Asc-Seurat v3: Interactive scRNA-seq analysis (Seurat v6)"
+LABEL version="3.1.0"
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV RETICULATE_PYTHON=/opt/venv/bin/python
@@ -38,14 +38,15 @@ RUN set -eux; \
             libnode-dev \
             libpng-dev \
             libproj-dev \
-            libpython3.12-dev \
             libssl-dev \
-            libtiff5-dev \
+            libtiff-dev \
             libudunits2-dev \
             libx11-dev \
             libxml2-dev \
             pandoc \
+            pkg-config \
             python3 \
+            python3-dev \
             python3-pip \
             python3-venv \
         && break; \
@@ -55,31 +56,34 @@ RUN set -eux; \
     done; \
     rm -rf /var/lib/apt/lists/*
 
-RUN echo 'options(repos = c(CRAN = "https://packagemanager.posit.co/cran/__linux__/noble/latest"), timeout = 600)' >> /usr/local/lib/R/etc/Rprofile.site
+# Point CRAN at the matching Ubuntu codename on Posit Package Manager (latest
+# binary builds) so R packages track current releases automatically.
+RUN set -eux; \
+    CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME}")"; \
+    echo "options(repos = c(CRAN = 'https://packagemanager.posit.co/cran/__linux__/${CODENAME}/latest'), timeout = 600)" >> /usr/local/lib/R/etc/Rprofile.site
 
 RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --upgrade pip uv \
-    && /opt/venv/bin/uv pip install --python /opt/venv/bin/python \
+    && /opt/venv/bin/uv pip install --python /opt/venv/bin/python --upgrade \
         scanpy anndata numpy scipy pandas leidenalg igraph \
     && /opt/venv/bin/python -c "import scanpy, anndata, numpy, scipy, pandas, leidenalg, igraph"
 
-RUN R -q -e 'pkgs <- c("pak", "cli", "fs", "httpuv"); for (attempt in seq_len(5)) { try(install.packages(pkgs, repos = getOption("repos"), type = "source"), silent = TRUE); missing <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]; if (!length(missing)) break; if (attempt == 5) stop("Failed to install packages: ", paste(missing, collapse = ", ")); Sys.sleep(15 * attempt) }'
+RUN R -q -e 'pkgs <- c("pak", "cli", "fs", "httpuv"); for (attempt in seq_len(5)) { try(install.packages(pkgs, repos = getOption("repos")), silent = TRUE); missing <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]; if (!length(missing)) break; if (attempt == 5) stop("Failed to install packages: ", paste(missing, collapse = ", ")); Sys.sleep(15 * attempt) }'
 
 RUN R -q -e 'options(Ncpus = 1, pkg.sysreqs = FALSE); pak::pkg_install(c( \
-    "shiny", "bslib", "Seurat", "SeuratObject", "harmony", \
+    "shiny", "bslib", "Seurat", "SeuratObject", "scCustomize", "harmony", \
     "ggplot2", "dplyr", "patchwork", "reactable", "DT", \
     "shinyWidgets", "shinyFeedback", "shinycssloaders", "reticulate", "sass", "metap", \
-    "bioc::SingleCellExperiment", "bioc::SummarizedExperiment", "bioc::DelayedMatrixStats", "bioc::slingshot", "bioc::hdf5r", \
-    "bioc::scDblFinder", "bioc::SingleR", \
-    "bioc::celldex", "bioc::tradeSeq", \
-    "bioc::anndataR"), ask = FALSE)'
+    "hdf5r", "zip", "svglite", "parallelly", "ragg", \
+    "bioc::SingleCellExperiment", "bioc::SummarizedExperiment", "bioc::DelayedMatrixStats", \
+    "bioc::slingshot", "bioc::glmGamPoi", "bioc::scDblFinder", "bioc::SingleR", \
+    "bioc::celldex", "bioc::tradeSeq", "bioc::anndataR"), ask = FALSE, upgrade = TRUE)'
 
-RUN R -q -e 'options(Ncpus = 1, pkg.sysreqs = FALSE); pak::pkg_install("samuel-marsh/scCustomize", ask = FALSE)'
-RUN R -q -e 'options(Ncpus = 1, pkg.sysreqs = FALSE); pak::pkg_install("BioBam/scMaSigPro@v0.0.4", ask = FALSE)'
+RUN R -q -e 'options(Ncpus = 1, pkg.sysreqs = FALSE); pak::pkg_install("BioBam/scMaSigPro", ask = FALSE, upgrade = TRUE)'
 # presto gives Seurat's FindMarkers/FindAllMarkers a fast Wilcoxon test.
 RUN R -q -e 'options(Ncpus = 1, pkg.sysreqs = FALSE); pak::pkg_install("immunogenomics/presto", ask = FALSE, upgrade = FALSE)'
-ARG BPCELLS_REF=adc4a3c30f60a03522f58947d733d7d77a6eb2cf
-RUN R -q -e 'options(Ncpus = 1, pkg.sysreqs = FALSE); pak::pkg_install(c("hexbin", "RcppEigen", "readr", "scattermore", "ggrepel", "RColorBrewer", "tidyr", "tibble", "vctrs", "lifecycle", "stringr", "magrittr", "scales"), ask = FALSE)'
+ARG BPCELLS_REF=main
+RUN R -q -e 'options(Ncpus = 1, pkg.sysreqs = FALSE); pak::pkg_install(c("hexbin", "RcppEigen", "readr", "scattermore", "ggrepel", "RColorBrewer", "tidyr", "tibble", "vctrs", "lifecycle", "stringr", "magrittr", "scales"), ask = FALSE, upgrade = TRUE)'
 RUN git init /tmp/BPCells \
     && cd /tmp/BPCells \
     && git remote add origin https://github.com/bnprks/BPCells.git \
@@ -88,8 +92,8 @@ RUN git init /tmp/BPCells \
     && CI=true R CMD INSTALL r \
     && cd / \
     && rm -rf /tmp/BPCells
-ARG MONOCLE3_REF=536f1033d6de7c957f26a1f403f81efbd825e0db
-RUN R -q -e 'options(Ncpus = 1, pkg.sysreqs = FALSE); pak::pkg_install(c("bioc::batchelor", "bioc::ResidualMatrix", "classInt", "distributional", "furrr", "ggdist", "ggforce", "leidenbase", "lme4", "minqa", "nloptr", "pbmcapply", "pscl", "quadprog", "reformulas", "rsample", "s2", "sf", "slam", "slider", "spData", "spdep", "cole-trapnell-lab/speedglm", "tweenr", "units", "warp", "wk"), ask = FALSE)'
+ARG MONOCLE3_REF=master
+RUN R -q -e 'options(Ncpus = 1, pkg.sysreqs = FALSE); pak::pkg_install(c("bioc::batchelor", "bioc::ResidualMatrix", "classInt", "distributional", "furrr", "ggdist", "ggforce", "leidenbase", "lme4", "minqa", "nloptr", "pbmcapply", "pscl", "quadprog", "reformulas", "rsample", "s2", "sf", "slam", "slider", "spData", "spdep", "cole-trapnell-lab/speedglm", "tweenr", "units", "warp", "wk"), ask = FALSE, upgrade = TRUE)'
 # monocle3 is built with R CMD INSTALL, which does not resolve dependencies, so
 # install every package its DESCRIPTION imports at MONOCLE3_REF (BPCells and
 # speedglm are installed above).
@@ -105,15 +109,37 @@ RUN git init /tmp/monocle3 \
 RUN R -q -e 'options(Ncpus = 1, pkg.sysreqs = FALSE); pak::pkg_install("dsong-lab/PseudotimeDE", ask = FALSE, upgrade = FALSE)'
 
 RUN R -q -e 'library(reticulate); use_python(Sys.getenv("RETICULATE_PYTHON"), required = TRUE); py_run_string("import scanpy, anndata"); print(py_config())'
-RUN R -q -e 'stopifnot(requireNamespace("PseudotimeDE", quietly = TRUE)); stopifnot(requireNamespace("monocle3", quietly = TRUE)); stopifnot(requireNamespace("tradeSeq", quietly = TRUE))'
-RUN R -q -e 'pkgs <- c("shiny", "bslib", "Seurat", "SeuratObject", "scCustomize", "slingshot", "harmony", "SingleCellExperiment", "SummarizedExperiment", "DelayedMatrixStats", "ggplot2", "dplyr", "patchwork", "reactable", "DT", "shinyWidgets", "shinyFeedback", "shinycssloaders", "reticulate", "sass", "hdf5r", "metap", "monocle3", "PseudotimeDE", "scMaSigPro", "tradeSeq", "anndataR", "scDblFinder", "SingleR", "celldex", "BPCells", "presto"); missing <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]; if (length(missing)) stop("Missing R packages: ", paste(missing, collapse = ", "))'
+RUN R -q -e 'stopifnot(utils::packageVersion("Seurat") >= "6.0.0"); stopifnot(utils::packageVersion("SeuratObject") >= "5.0.2"); stopifnot(requireNamespace("PseudotimeDE", quietly = TRUE)); stopifnot(requireNamespace("monocle3", quietly = TRUE)); stopifnot(requireNamespace("tradeSeq", quietly = TRUE))'
+RUN R -q -e 'pkgs <- c("shiny", "bslib", "Seurat", "SeuratObject", "scCustomize", "slingshot", "harmony", "SingleCellExperiment", "SummarizedExperiment", "DelayedMatrixStats", "ggplot2", "dplyr", "patchwork", "reactable", "DT", "shinyWidgets", "shinyFeedback", "shinycssloaders", "reticulate", "sass", "hdf5r", "metap", "monocle3", "PseudotimeDE", "scMaSigPro", "tradeSeq", "anndataR", "scDblFinder", "SingleR", "celldex", "BPCells", "presto", "glmGamPoi", "zip", "svglite", "parallelly", "ragg"); missing <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]; if (length(missing)) stop("Missing R packages: ", paste(missing, collapse = ", ")); cat("Seurat:", as.character(utils::packageVersion("Seurat")), "SeuratObject:", as.character(utils::packageVersion("SeuratObject")), "\n")'
 
 COPY . /tmp/ascseurat
 RUN R -q -e 'pak::local_install("/tmp/ascseurat", dependencies = FALSE)' \
     && rm -rf /tmp/ascseurat
 
+# Record the exact Ubuntu runtime shared-library packages linked by every
+# installed R .so and Python interpreter (including dlopen'd libpython3.X for
+# reticulate) so the slim runtime stage never drifts across Ubuntu LTS upgrades.
+RUN set -eux; \
+    export LD_LIBRARY_PATH="/usr/local/lib/R/lib:${LD_LIBRARY_PATH:-}"; \
+    { \
+        find /usr/local/lib/R/site-library -name '*.so' -print0 | xargs -0 -r ldd 2>/dev/null; \
+        ldd "$(readlink -f /opt/venv/bin/python)" 2>/dev/null || true; \
+        /opt/venv/bin/python -c 'import glob, os, sys; v = f"{sys.version_info.major}.{sys.version_info.minor}"; [print(f"libpython => {p} (0x0)") for p in sorted(glob.glob(f"/usr/lib/**/libpython{v}*.so.*", recursive=True)) if os.path.isfile(p)]'; \
+    } \
+    | awk '/=> \// {print $3}' \
+    | sort -u \
+    | while read -r lib; do \
+        real="$(readlink -f "$lib")"; \
+        { dpkg-query -S "$real" "/usr${real#/usr}" "${real#/usr}" "$lib" 2>/dev/null || true; } | head -n 1; \
+      done \
+    | awk -F'[:, ]' '{print $1}' \
+    | sort -u \
+    | grep -vE '^(libc6|libgcc-s1|libstdc\+\+6|r-base|.*-dev)$' \
+    > /tmp/runtime-apt-pkgs.txt; \
+    cat /tmp/runtime-apt-pkgs.txt
 
-FROM rocker/r-ver:4.5.3 AS runtime
+
+FROM rocker/r-ver:4.6.2 AS runtime
 
 ARG TARGETARCH
 
@@ -121,40 +147,28 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV PATH="/opt/venv/bin:${PATH}"
 ENV RETICULATE_PYTHON=/opt/venv/bin/python
 
-# Runtime-only shared libraries needed by the installed R packages.
-# Many runtime libs (libcairo2, libcurl4t64, libfontconfig1, libfreetype6,
-# libfribidi0, libgfortran5, libharfbuzz0b, libpng16-16t64, libssl3t64,
-# libtiff6, libx11-6, libxml2) ship in rocker/r-ver:4.5.3 already and are
-# not listed here. Everything below is added on top of that base.
+COPY --from=builder /tmp/runtime-apt-pkgs.txt /tmp/runtime-apt-pkgs.txt
+
+# Install only the runtime shared libraries linked by the built R/Python stack.
 RUN set -eux; \
     if [ "$(dpkg --print-architecture)" = "arm64" ]; then \
         find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) -exec sed -i 's|http://ports.ubuntu.com/ubuntu-ports|https://mirrors.mit.edu/ubuntu-ports/ubuntu-ports|g; s|https://ports.ubuntu.com/ubuntu-ports|https://mirrors.mit.edu/ubuntu-ports/ubuntu-ports|g' {} +; \
     fi; \
+    RUNTIME_PKGS="$(tr '\n' ' ' < /tmp/runtime-apt-pkgs.txt)"; \
     for attempt in 1 2 3 4 5; do \
         apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update \
         && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends \
             ca-certificates \
             curl \
-            libfftw3-double3 \
-            libgdal34t64 \
-            libgeos-c1t64 \
-            libgit2-1.7 \
-            libglpk40 \
-            libhdf5-103-1t64 \
-            libnode109 \
-            libproj25 \
-            libpython3.12t64 \
-            libudunits2-0 \
-            libuv1t64 \
-            libwebpmux3 \
             pandoc \
             python3 \
+            ${RUNTIME_PKGS} \
         && break; \
         if [ "$attempt" = "5" ]; then exit 1; fi; \
         rm -rf /var/lib/apt/lists/*; \
         sleep $((attempt * 15)); \
     done; \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/* /tmp/runtime-apt-pkgs.txt
 
 COPY --from=builder /usr/local/lib/R/site-library /usr/local/lib/R/site-library
 COPY --from=builder /opt/venv /opt/venv

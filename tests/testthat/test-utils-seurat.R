@@ -177,3 +177,48 @@ test_that("RPCA integration keeps its reduction and records its parameters", {
     expect_null(renorm@misc$ascseurat_integration)
     expect_null(attr(renorm, "ascseurat_default_reduction", exact = TRUE))
 })
+
+test_that("run_qc_filter uses inclusive bounds so max_mito_pct = 0 keeps zero-mito cells", {
+    obj <- demo_fixture()
+    filtered <- ascseurat:::run_qc_filter(
+        obj,
+        mito_pattern = "^NONEXISTENT_MITO_",
+        min_features = 0,
+        max_features = Inf,
+        max_mito_pct = 0
+    )
+    expect_equal(ncol(filtered), ncol(obj))
+})
+
+test_that("run_normalization honors npcs > 50 and SCTransform cell-cycle scoring uses RNA", {
+    obj <- demo_fixture()
+    norm60 <- suppressWarnings(ascseurat:::run_normalization(
+        obj,
+        method = "lognorm",
+        nfeatures = 500,
+        npcs = 60L
+    ))
+    expect_equal(ncol(Seurat::Embeddings(norm60, "pca")), 60L)
+
+    # Re-running SCTransform + cell-cycle scoring when DefaultAssay is already SCT
+    # must switch back to RNA instead of normalizing/scoring the SCT assay.
+    sct1 <- suppressWarnings(ascseurat:::run_normalization(
+        obj[, 1:120],
+        method = "sctransform",
+        nfeatures = 300
+    ))
+    expect_identical(SeuratObject::DefaultAssay(sct1), "SCT")
+    sct2 <- suppressWarnings(ascseurat:::run_normalization(
+        sct1,
+        method = "sctransform",
+        nfeatures = 300,
+        score_cell_cycle = TRUE
+    ))
+    expect_true(all(c("S.Score", "G2M.Score", "Phase") %in% colnames(sct2@meta.data)))
+    expect_identical(SeuratObject::DefaultAssay(sct2), "SCT")
+})
+
+test_that("configure_seurat_threads returns a valid positive thread count", {
+    res <- ascseurat:::configure_seurat_threads(2L)
+    expect_true(is.integer(res) && length(res) == 1L && res >= 1L)
+})

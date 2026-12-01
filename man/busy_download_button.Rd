@@ -9,7 +9,7 @@ busy_download_button(
   label,
   class = "btn-download-soft w-100",
   busy_label = "Preparing file (large datasets can take several minutes)...",
-  timeout_ms = NULL
+  timeout_ms = 600000L
 )
 }
 \arguments{
@@ -21,9 +21,9 @@ busy_download_button(
 
 \item{busy_label}{Label shown while the file is being prepared.}
 
-\item{timeout_ms}{Optional fallback time before the button is re-enabled.
-By default the button stays busy until the server reports that the file
-is ready, because large objects can take several minutes to prepare.}
+\item{timeout_ms}{Optional fallback time in milliseconds before the button is
+re-enabled if the browser cancels or does not complete the download request.
+Defaults to 600000 ms (10 minutes).}
 }
 \value{
 A download button UI element.

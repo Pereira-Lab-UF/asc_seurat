@@ -587,9 +587,10 @@ label {
     border-color: var(--asc-accent);
     color: var(--asc-accent-ink);
 }
-.asc-download-busy,
-.asc-download-busy:hover,
-.asc-download-busy:focus { cursor: wait; opacity: 0.85; pointer-events: auto; }
+a.btn.asc-download-busy,
+a.btn.asc-download-busy:hover,
+a.btn.asc-download-busy:focus,
+a.btn.asc-download-busy.disabled { cursor: wait; opacity: 0.85; pointer-events: auto; }
 
 /* ── DE selection panels ────────────────────────────────────────────────── */
 .de-selection-panel,

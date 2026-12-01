@@ -120,3 +120,21 @@ test_that("unexpected metadata errors are reported without closing the session",
         expect_true(any(grepl("Adding metadata failed", notes$messages)))
     })
 })
+
+test_that("data loading recomputes percent.mt when a mito_pattern is supplied on RDS", {
+    obj <- demo_fixture()
+    obj[["percent.mt"]] <- 0
+    rds_path <- tempfile("mito_recompute_", fileext = ".rds")
+    on.exit(unlink(rds_path), add = TRUE)
+    saveRDS(obj, rds_path)
+
+    shiny::testServer(ascseurat::mod_data_loading_server, {
+        session$setInputs(
+            input_type = "rds",
+            data_file = upload_input(rds_path),
+            mito_pattern = "^RP[SL]",
+            load_data = 1
+        )
+        expect_gt(max(state_obj()$percent.mt, na.rm = TRUE), 0)
+    })
+})

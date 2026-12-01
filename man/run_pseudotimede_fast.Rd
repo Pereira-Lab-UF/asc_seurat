@@ -17,7 +17,8 @@ run_pseudotimede_fast(sce, gene_subset = NULL, cores = 2)
 A list containing the engine name and result table.
 }
 \description{
-Each Slingshot lineage is tested separately on its own cells, so the
-result has one row per gene and lineage.
+Each Slingshot lineage is tested separately on its own cells using
+full-transcriptome library-size-normalized log-expression values so
+sequencing depth does not confound the tau* test.
 }
 \keyword{internal}

@@ -12,7 +12,8 @@ run_normalization(
   vars_to_regress = NULL,
   score_cell_cycle = FALSE,
   cc_organism = "human",
-  regress_cc = FALSE
+  regress_cc = FALSE,
+  npcs = 50L
 )
 }
 \arguments{
@@ -31,6 +32,9 @@ run_normalization(
 \item{cc_organism}{Character. "human" or "mouse" for cell-cycle genes.}
 
 \item{regress_cc}{Logical. Whether to regress out cell-cycle scores.}
+
+\item{npcs}{Integer. Target number of principal components to compute
+(default 50; capped to available cells and variable features).}
 }
 \value{
 A normalized Seurat object with PCA computed. The regressed

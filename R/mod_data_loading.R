@@ -92,10 +92,7 @@ mod_data_loading_ui <- function(id, demo_mode = FALSE) {
     summary_condition <- if (demo_mode) {
         "true"
     } else {
-        sprintf(
-            "input['%s'] > 0 || input['%s'] > 0",
-            ns("load_data"), ns("apply_metadata")
-        )
+        sprintf("output['%s'] == 'true'", ns("data_ready"))
     }
 
     step_card(
@@ -145,12 +142,19 @@ mod_data_loading_server <- function(id, trigger_demo = NULL) {
 
         finalize_loaded_object <- function(obj, mito_pattern) {
             mito_pattern <- trimws(as.character(mito_pattern %||% ""))
-            if (!"percent.mt" %in% colnames(obj@meta.data)) {
-                obj[["percent.mt"]] <- if (nzchar(mito_pattern)) {
-                    PercentageFeatureSet(obj, pattern = mito_pattern)
-                } else {
-                    0
-                }
+            mito_assay <- if ("RNA" %in% names(obj@assays)) {
+                "RNA"
+            } else {
+                SeuratObject::DefaultAssay(obj)
+            }
+            if (nzchar(mito_pattern)) {
+                obj[["percent.mt"]] <- PercentageFeatureSet(
+                    obj,
+                    pattern = mito_pattern,
+                    assay = mito_assay
+                )
+            } else if (!"percent.mt" %in% colnames(obj@meta.data)) {
+                obj[["percent.mt"]] <- 0
             }
             attr(obj, "ascseurat_mito_pattern") <- mito_pattern
             obj
@@ -233,6 +237,23 @@ mod_data_loading_server <- function(id, trigger_demo = NULL) {
                 return(NULL)
             }
 
+            if (!identical(input$input_type, "rds")) {
+                min_cells_val <- suppressWarnings(as.numeric(input$min_cells))
+                min_features_val <- suppressWarnings(as.numeric(input$min_features))
+                if (length(min_cells_val) != 1L || !is.finite(min_cells_val) || min_cells_val < 0 ||
+                    length(min_features_val) != 1L || !is.finite(min_features_val) || min_features_val < 0) {
+                    showNotification(
+                        "Min cells per gene and Min genes per cell must be non-negative numbers.",
+                        type = "error",
+                        duration = 10
+                    )
+                    return(NULL)
+                }
+            } else {
+                min_cells_val <- 3
+                min_features_val <- 200
+            }
+
             withProgress(message = "Loading data...", value = 0.3, {
                 path <- if (input$input_type == "10x_dir") {
                     req(input$data_path)
@@ -263,7 +284,14 @@ mod_data_loading_server <- function(id, trigger_demo = NULL) {
                     }
                     path
                 } else {
-                    req(input$data_file)
+                    if (is.null(input$data_file) || !nzchar(input$data_file$datapath %||% "")) {
+                        showNotification(
+                            "Upload a file before clicking Load Data.",
+                            type = "warning",
+                            duration = 8
+                        )
+                        return(NULL)
+                    }
                     file_size <- file.info(input$data_file$datapath)$size
                     if (is.finite(file_size) && file_size > 500 * 1024^2) {
                         showNotification(
@@ -279,8 +307,8 @@ mod_data_loading_server <- function(id, trigger_demo = NULL) {
                     load_input_data(
                         path = path,
                         project = project_name(),
-                        min.cells = if (input$input_type != "rds") input$min_cells else 3,
-                        min.features = if (input$input_type != "rds") input$min_features else 200
+                        min.cells = as.integer(min_cells_val),
+                        min.features = as.integer(min_features_val)
                     ),
                     error = function(e) {
                         showNotification(
@@ -406,7 +434,12 @@ mod_data_loading_server <- function(id, trigger_demo = NULL) {
                 cat("No mitochondrial gene pattern set.")
                 return(invisible(NULL))
             }
-            mito_genes <- grep(pattern, rownames(obj), value = TRUE)
+            mito_assay <- if ("RNA" %in% names(obj@assays)) {
+                "RNA"
+            } else {
+                SeuratObject::DefaultAssay(obj)
+            }
+            mito_genes <- grep(pattern, rownames(obj[[mito_assay]]), value = TRUE)
             if (length(mito_genes) == 0) {
                 cat("No mitochondrial genes found with pattern:", pattern)
             } else {

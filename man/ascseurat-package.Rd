@@ -6,7 +6,7 @@
 \alias{ascseurat-package}
 \title{ascseurat: Analytical Single Cell Seurat-Based Web Application}
 \description{
-Asc-Seurat (Analytical Single Cell Seurat-Based Web Application) is an interactive Shiny application for the analysis of single-cell RNA sequencing (scRNA-seq) data. It provides a guided, step-by-step interface for quality control, normalization, clustering, differential expression, trajectory inference, and cell-type annotation, all powered by the Seurat v5 framework.
+Asc-Seurat (Analytical Single Cell Seurat-Based Web Application) is an interactive Shiny application for the analysis of single-cell RNA sequencing (scRNA-seq) data. It provides a guided, step-by-step interface for quality control, normalization, clustering, differential expression, trajectory inference, and cell-type annotation, all powered by the Seurat v6 framework.
 }
 \seealso{
 Useful links:
@@ -22,7 +22,6 @@ Useful links:
 
 Authors:
 \itemize{
-  \item Felipe Marques de Almeida \email{almeidafmarques@outlook.com}
   \item Wendell Pereira
   \item Marcelo Kirst
 }

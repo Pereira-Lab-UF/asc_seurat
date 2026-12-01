@@ -262,3 +262,63 @@ test_that("h5ad loading accepts gene names with underscores", {
         expect_equal(obj@meta.data$sample, rep("s1", nrow(counts)), info = layout)
     }
 })
+
+test_that("multimodal 10X input extracts Gene Expression modality with a warning", {
+    rna <- Matrix::Matrix(c(1, 2, 0, 3), nrow = 2, sparse = TRUE,
+                          dimnames = list(c("G1", "G2"), c("C1", "C2")))
+    adt <- Matrix::Matrix(c(10, 20), nrow = 1, sparse = TRUE,
+                          dimnames = list("ADT-1", c("C1", "C2")))
+
+    expect_warning(
+        extracted <- ascseurat:::extract_gene_expression_counts(list(
+            "Gene Expression" = rna,
+            "Antibody Capture" = adt
+        )),
+        "Gene Expression"
+    )
+    expect_identical(rownames(extracted), c("G1", "G2"))
+
+    expect_error(
+        ascseurat:::extract_gene_expression_counts(list(
+            "Antibody Capture" = adt,
+            "CRISPR Guide Capture" = adt
+        )),
+        "Gene Expression"
+    )
+})
+
+test_that("load_input_data handles mixed gzipped and plain 10X directories", {
+    root <- withr::local_tempdir()
+    counts <- SeuratObject::LayerData(demo_fixture()[, 1:20], layer = "counts")
+    Matrix::writeMM(counts, file.path(root, "matrix.mtx"))
+    con <- gzfile(file.path(root, "barcodes.tsv.gz"), "wb")
+    writeLines(colnames(counts), con)
+    close(con)
+    writeLines(
+        paste(rownames(counts), rownames(counts), "Gene Expression", sep = "\t"),
+        file.path(root, "features.tsv")
+    )
+
+    obj <- ascseurat:::load_input_data(root, min.cells = 0, min.features = 0)
+    expect_s4_class(obj, "Seurat")
+    expect_equal(ncol(obj), 20L)
+})
+
+test_that("h5ad loader rejects negative integers in X and counts layers", {
+    skip_if_not_installed("anndataR")
+    skip_if_not_installed("hdf5r")
+
+    neg_mat <- matrix(c(-1, 2, 3, 4), nrow = 2, dimnames = list(c("c1", "c2"), c("g1", "g2")))
+    path <- tempfile("neg_h5ad_", fileext = ".h5ad")
+    on.exit(unlink(path), add = TRUE)
+    ad <- anndataR::AnnData(
+        X = neg_mat,
+        obs = data.frame(row.names = rownames(neg_mat)),
+        var = data.frame(row.names = colnames(neg_mat))
+    )
+    anndataR::write_h5ad(ad, path)
+    expect_error(
+        ascseurat:::load_input_data(path, min.cells = 0, min.features = 0),
+        "non-negative integer"
+    )
+})

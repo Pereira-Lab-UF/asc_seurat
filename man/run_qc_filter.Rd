@@ -17,11 +17,11 @@ run_qc_filter(
 
 \item{mito_pattern}{Character. Regex to identify mitochondrial genes.}
 
-\item{min_features}{Integer. Min genes per cell.}
+\item{min_features}{Integer. Min genes per cell (inclusive).}
 
-\item{max_features}{Integer. Max genes per cell.}
+\item{max_features}{Integer. Max genes per cell (inclusive).}
 
-\item{max_mito_pct}{Numeric. Max mitochondrial percentage.}
+\item{max_mito_pct}{Numeric. Max mitochondrial percentage (inclusive).}
 }
 \value{
 A filtered Seurat object.

@@ -11,6 +11,7 @@ run_app(
   workdir = getwd(),
   demo = "pbmc",
   max_upload_size = 5120,
+  threads = NULL,
   ...
 )
 }
@@ -30,6 +31,11 @@ Shiny runtime state. Defaults to the current working directory.}
 
 \item{max_upload_size}{Numeric. Maximum browser upload size in megabytes.
 Defaults to 5120 MB. Use file paths inside the app for very large RDS files.}
+
+\item{threads}{Optional positive integer thread count for Seurat v6 native
+multithreading (\code{Seurat::setThreads()}). When \code{NULL} (default), uses the
+\code{ASCSEURAT_THREADS} environment variable if set, or half of available CPU
+cores (capped at 8).}
 
 \item{...}{Additional arguments passed to \code{\link[shiny]{runApp}}.}
 }

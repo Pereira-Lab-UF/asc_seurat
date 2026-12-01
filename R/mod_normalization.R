@@ -111,7 +111,7 @@ mod_normalization_ui <- function(id) {
                         numericInput(
                             ns("n_pcs"),
                             "Number of PCs to use for downstream analysis",
-                            value = 30, min = 5, max = 100
+                            value = 30, min = 2, max = 50
                         ),
                         tags$p(
                             class = "text-muted",
@@ -216,19 +216,19 @@ mod_normalization_server <- function(id, seurat_obj) {
             nfeatures <- input$n_variable_features
             scale_factor <- if (use_sct) 10000 else input$scale_factor %||% 10000
             # A cleared numericInput arrives as NA.
-            not_positive <- function(value) {
-                !is.null(value) && (length(value) != 1 || is.na(value) || value <= 0)
+            not_positive <- function(value, min_val = 0) {
+                !is.null(value) && (length(value) != 1 || !is.finite(value) || value <= min_val)
             }
             invalid <- c(
-                "Number of variable features" = not_positive(nfeatures),
-                "Scale factor" = not_positive(scale_factor)
+                "Number of variable features" = not_positive(nfeatures, min_val = 1),
+                "Scale factor" = not_positive(scale_factor, min_val = 0)
             )
             if (any(invalid)) {
                 showNotification(
                     paste0(
                         "Enter a positive value for ",
                         paste(names(invalid)[invalid], collapse = " and "),
-                        " before running Normalization + PCA."
+                        " (at least 2 variable features) before running Normalization + PCA."
                     ),
                     type = "error",
                     duration = 10
@@ -259,6 +259,16 @@ mod_normalization_server <- function(id, seurat_obj) {
                 if (is.null(obj)) {
                     return(invisible(NULL))
                 }
+                if ("pca" %in% names(obj@reductions)) {
+                    max_pcs <- ncol(Seurat::Embeddings(obj, "pca"))
+                    current_pcs <- suppressWarnings(as.integer(isolate(input$n_pcs)))
+                    new_val <- if (length(current_pcs) != 1L || !is.finite(current_pcs) || current_pcs < 2L) {
+                        min(30L, max_pcs)
+                    } else {
+                        min(current_pcs, max_pcs)
+                    }
+                    updateNumericInput(session, "n_pcs", value = new_val, max = max_pcs)
+                }
                 setProgress(1, message = "Normalization complete!")
                 normalized_obj(obj)
             })
@@ -266,14 +276,21 @@ mod_normalization_server <- function(id, seurat_obj) {
 
         output$elbow_plot <- renderPlot({
             req(normalized_obj())
+            obj <- normalized_obj()
+            req("pca" %in% names(obj@reductions))
+            max_dims <- min(50L, ncol(Seurat::Embeddings(obj, "pca")))
             old_par <- graphics::par(no.readonly = TRUE)
             on.exit(graphics::par(old_par), add = TRUE)
             graphics::par(mar = c(4.5, 4.5, 1.5, 1))
-            ElbowPlot(normalized_obj(), ndims = 50)
+            ElbowPlot(obj, ndims = max_dims)
         }, height = function() 440, width = function() plot_width("elbow_plot"))
 
         output$download_elbow <- plot_download_handler(
-            plot_reactive = reactive({ ElbowPlot(normalized_obj(), ndims = 50) }),
+            plot_reactive = reactive({
+                obj <- normalized_obj()
+                req("pca" %in% names(obj@reductions))
+                ElbowPlot(obj, ndims = min(50L, ncol(Seurat::Embeddings(obj, "pca"))))
+            }),
             filename_base = "elbow_plot",
             input = input,
             prefix = "pca"
@@ -285,8 +302,18 @@ mod_normalization_server <- function(id, seurat_obj) {
                 normalized_obj()
             }),
             n_pcs = reactive({
-                req(normalized_obj(), input$n_pcs)
-                input$n_pcs
+                req(normalized_obj())
+                obj <- normalized_obj()
+                max_pcs <- if ("pca" %in% names(obj@reductions)) {
+                    ncol(Seurat::Embeddings(obj, "pca"))
+                } else {
+                    50L
+                }
+                val <- suppressWarnings(as.integer(input$n_pcs))
+                if (length(val) != 1L || !is.finite(val) || val < 1L) {
+                    return(min(30L, max_pcs))
+                }
+                min(val, max_pcs)
             })
         )
     })

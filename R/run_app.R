@@ -14,6 +14,10 @@
 #' @param demo Character. Bundled demo dataset identifier. Defaults to "pbmc".
 #' @param max_upload_size Numeric. Maximum browser upload size in megabytes.
 #'   Defaults to 5120 MB. Use file paths inside the app for very large RDS files.
+#' @param threads Optional positive integer thread count for Seurat v6 native
+#'   multithreading (`Seurat::setThreads()`). When `NULL` (default), uses the
+#'   `ASCSEURAT_THREADS` environment variable if set, or half of available CPU
+#'   cores (capped at 8).
 #' @param ... Additional arguments passed to \code{\link[shiny]{runApp}}.
 #'
 #' @export
@@ -23,7 +27,8 @@
 #' }
 run_app <- function(host = "127.0.0.1", port = 3838,
                     launch.browser = TRUE, workdir = getwd(),
-                    demo = "pbmc", max_upload_size = 5120, ...) {
+                    demo = "pbmc", max_upload_size = 5120,
+                    threads = NULL, ...) {
 
     demo <- match.arg(demo, c("pbmc"))
     if (!dir.exists(workdir)) {
@@ -32,9 +37,11 @@ run_app <- function(host = "127.0.0.1", port = 3838,
     workdir <- normalizePath(workdir, mustWork = TRUE)
     old_workdir <- setwd(workdir)
     on.exit(setwd(old_workdir), add = TRUE)
+    active_threads <- configure_seurat_threads(threads)
     options(
         ascseurat.demo = demo,
         ascseurat.workdir = workdir,
+        ascseurat.threads = active_threads,
         shiny.maxRequestSize = max_upload_size * 1024^2
     )
 
@@ -62,6 +69,9 @@ run_app <- function(host = "127.0.0.1", port = 3838,
     message("Starting Asc-Seurat v3...")
     message("App directory: ", app_dir)
     message("Working directory: ", workdir)
+    if (exists("setThreads", envir = asNamespace("Seurat"), inherits = FALSE)) {
+        message("Seurat v6 threads: ", active_threads)
+    }
     shiny::runApp(
         appDir = app_dir,
         host = host,

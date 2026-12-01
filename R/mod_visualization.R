@@ -43,6 +43,15 @@ ensure_expression_layer <- function(obj, genes, layer = "data") {
             as.character(obj@misc$ascseurat_scale_regress),
             colnames(obj@meta.data)
         )
+        # Drop constant / all-NA covariates (e.g. after subsetting to one level),
+        # which cause ScaleData's regression to error.
+        if (length(regress_vars)) {
+            regress_vars <- regress_vars[vapply(regress_vars, function(v) {
+                vals <- obj@meta.data[[v]]
+                vals <- vals[!is.na(vals)]
+                length(unique(vals)) >= 2L
+            }, logical(1))]
+        }
         if (!length(regress_vars)) {
             regress_vars <- NULL
         }
@@ -496,18 +505,89 @@ mod_visualization_server <- function(id,
 
         # Load marker gene list (upload path)
         markers_data <- eventReactive(input$load_markers, {
-            req(input$markers_file)
-            has_header <- input$header_opt == "Yes"
-            df <- read_uploaded_table(
-                input$markers_file$datapath,
-                header = has_header,
-                stringsAsFactors = FALSE
+            if (is.null(input$markers_file) || !nzchar(input$markers_file$datapath %||% "")) {
+                showNotification(
+                    "Upload a marker gene file before loading markers.",
+                    type = "warning",
+                    duration = 8
+                )
+                return(NULL)
+            }
+            has_header <- identical(input$header_opt, "Yes")
+            df <- tryCatch(
+                read_uploaded_table(
+                    input$markers_file$datapath,
+                    header = has_header,
+                    stringsAsFactors = FALSE
+                ),
+                error = function(e) {
+                    showNotification(
+                        paste0("Could not read marker file: ", conditionMessage(e)),
+                        type = "error",
+                        duration = 10
+                    )
+                    NULL
+                }
             )
+            if (is.null(df) || !ncol(df)) {
+                return(NULL)
+            }
             df[[1]] <- trimws(as.character(df[[1]]))
-            df <- df[nzchar(df[[1]]), , drop = FALSE]
+            df <- df[!is.na(df[[1]]) & nzchar(df[[1]]), , drop = FALSE]
             rownames(df) <- NULL
+            if (!nrow(df)) {
+                showNotification(
+                    "The uploaded marker file did not contain any gene names.",
+                    type = "warning",
+                    duration = 8
+                )
+                return(NULL)
+            }
             df
         })
+
+        rank_de_markers <- function(df) {
+            if (!is.data.frame(df) || nrow(df) <= 1L) {
+                return(df)
+            }
+            genes <- if ("gene" %in% colnames(df)) as.character(df$gene) else rownames(df)
+            if ("p_val_adj" %in% colnames(df)) {
+                lfc <- if ("avg_log2FC" %in% colnames(df)) {
+                    suppressWarnings(abs(as.numeric(df$avg_log2FC)))
+                } else {
+                    rep(0, nrow(df))
+                }
+                lfc[!is.finite(lfc)] <- -Inf
+                ord <- order(df$p_val_adj, -lfc, genes, na.last = TRUE)
+                return(df[ord, , drop = FALSE])
+            }
+            if ("max_p_val_adj" %in% colnames(df)) {
+                lfc_cols <- grep("_avg_log2FC$", colnames(df), value = TRUE)
+                mean_lfc <- if (length(lfc_cols)) {
+                    apply(df[, lfc_cols, drop = FALSE], 1, function(v) {
+                        v <- suppressWarnings(abs(as.numeric(v)))
+                        if (all(!is.finite(v))) -Inf else mean(v[is.finite(v)])
+                    })
+                } else {
+                    rep(0, nrow(df))
+                }
+                ord <- order(df$max_p_val_adj, -mean_lfc, genes, na.last = TRUE)
+                return(df[ord, , drop = FALSE])
+            }
+            if ("myAUC" %in% colnames(df)) {
+                auc <- suppressWarnings(as.numeric(df$myAUC))
+                auc[!is.finite(auc)] <- -Inf
+                diff_val <- if ("avg_diff" %in% colnames(df)) {
+                    suppressWarnings(abs(as.numeric(df$avg_diff)))
+                } else {
+                    rep(0, nrow(df))
+                }
+                diff_val[!is.finite(diff_val)] <- -Inf
+                ord <- order(-auc, -diff_val, genes, na.last = TRUE)
+                return(df[ord, , drop = FALSE])
+            }
+            df
+        }
 
         available_uploaded_genes <- reactive({
             req(markers_data())
@@ -550,6 +630,12 @@ mod_visualization_server <- function(id,
 
         output$gene_select <- renderUI({
             genes <- available_uploaded_genes()
+            if (!length(genes)) {
+                return(tags$p(
+                    class = "text-muted small mb-0",
+                    "None of the uploaded genes match features in the current Seurat object."
+                ))
+            }
             n_select <- input$upload_gene_count %||% length(genes)
             n_select <- suppressWarnings(as.integer(n_select))
             if (!is.finite(n_select)) {
@@ -600,9 +686,7 @@ mod_visualization_server <- function(id,
             if ("cluster" %in% colnames(df) && !is.null(input$de_cluster)) {
                 df <- df[as.character(df$cluster) == input$de_cluster, , drop = FALSE]
             }
-            if ("p_val_adj" %in% colnames(df)) {
-                df <- df[order(df$p_val_adj), , drop = FALSE]
-            }
+            df <- rank_de_markers(df)
             n_top <- top_n_value()
             validate(need(!is.na(n_top), top_n_message))
             n <- min(n_top, nrow(df))
@@ -630,9 +714,7 @@ mod_visualization_server <- function(id,
                 if ("cluster" %in% colnames(df) && !is.null(input$de_cluster)) {
                     df <- df[as.character(df$cluster) == input$de_cluster, , drop = FALSE]
                 }
-                if ("p_val_adj" %in% colnames(df)) {
-                    df <- df[order(df$p_val_adj), , drop = FALSE]
-                }
+                df <- rank_de_markers(df)
                 n_top <- top_n_value()
                 req(!is.na(n_top))
                 n <- min(n_top, nrow(df))
@@ -992,8 +1074,9 @@ mod_visualization_server <- function(id,
                             violin_args
                         )
 
+                        safe_names <- make_safe_filename_tokens(genes)
                         ggplot2::ggsave(
-                            file.path(tmpdir, paste0("feature_", gene, ".png")),
+                            file.path(tmpdir, paste0("feature_", safe_names[[i]], ".png")),
                             feature_single,
                             width = 12,
                             height = 10,
@@ -1001,7 +1084,7 @@ mod_visualization_server <- function(id,
                             dpi = 300
                         )
                         ggplot2::ggsave(
-                            file.path(tmpdir, paste0("violin_", gene, ".png")),
+                            file.path(tmpdir, paste0("violin_", safe_names[[i]], ".png")),
                             violin_single,
                             width = 12,
                             height = 10,
@@ -1013,10 +1096,9 @@ mod_visualization_server <- function(id,
                     }
                 })
 
-                utils::zip(
+                create_flat_zip(
                     zipfile = file,
-                    files = list.files(tmpdir, full.names = TRUE),
-                    flags = "-j"
+                    files = list.files(tmpdir, full.names = TRUE)
                 )
             },
             contentType = "application/zip"
