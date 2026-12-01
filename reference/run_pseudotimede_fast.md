@@ -1,7 +1,8 @@
 # Run PseudotimeDE-fast on Slingshot Output
 
-Each Slingshot lineage is tested separately on its own cells, so the
-result has one row per gene and lineage.
+Each Slingshot lineage is tested separately on its own cells using
+full-transcriptome library-size-normalized log-expression values so
+sequencing depth does not confound the tau\* test.
 
 ## Usage
 

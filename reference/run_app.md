@@ -14,6 +14,7 @@ run_app(
   workdir = getwd(),
   demo = "pbmc",
   max_upload_size = 5120,
+  threads = NULL,
   ...
 )
 ```
@@ -46,6 +47,14 @@ run_app(
 
   Numeric. Maximum browser upload size in megabytes. Defaults to 5120
   MB. Use file paths inside the app for very large RDS files.
+
+- threads:
+
+  Optional positive integer thread count for Seurat v6 native
+  multithreading
+  ([`Seurat::setThreads()`](https://satijalab.org/seurat/reference/setThreads.html)).
+  When `NULL` (default), uses the `ASCSEURAT_THREADS` environment
+  variable if set, or half of available CPU cores (capped at 8).
 
 - ...:
 

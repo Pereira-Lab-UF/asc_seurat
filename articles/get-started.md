@@ -8,8 +8,16 @@ the HDF5 system dependency is available.
 
 ``` r
 # install.packages(c("pak", "remotes"))
-# remotes::install_github("bnprks/BPCells/r", upgrade = "never")
-# pak::pkg_install("Pereira-Lab-UF/asc_seurat")
+# remotes::install_github("bnprks/BPCells/r", upgrade = "always")
+# pak::pkg_install(
+#   "Pereira-Lab-UF/asc_seurat",
+#   dependencies = c("Depends", "Imports", "LinkingTo"),
+#   upgrade = TRUE
+# )
+# pak::pkg_install(
+#   c("bioc::glmGamPoi", "immunogenomics/presto", "svglite", "parallelly"),
+#   upgrade = TRUE
+# )
 # ascseurat::run_app()
 ```
 

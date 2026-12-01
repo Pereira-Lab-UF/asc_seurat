@@ -1,5 +1,129 @@
 # Changelog
 
+## ascseurat 3.1.0
+
+### Seurat v6 & dependency stack upgrade
+
+- Upgraded Asc-Seurat to **Seurat v6** (`Seurat >= 6.0.0`,
+  `SeuratObject >= 5.0.2`), taking advantage of Seurat v6’s C++
+  optimizations and native multithreading
+  ([`Seurat::setThreads()`](https://satijalab.org/seurat/reference/setThreads.html)).
+  [`ascseurat::run_app()`](https://pereira-lab-uf.github.io/asc_seurat/reference/run_app.md)
+  accepts a `threads` argument (and honors `ASCSEURAT_THREADS`),
+  defaulting to half of available CPU cores (capped at 8). Older Seurat
+  v3/v4/v5 `.rds` objects continue to upgrade automatically on load via
+  `UpdateSeuratObject()`.
+- Updated the Docker image (`Dockerfile`) to `rocker/r-ver:4.6.2` with
+  the latest versions of all CRAN, Bioconductor, GitHub, and Python
+  dependencies, including `glmGamPoi` (fast SCTransform v2), `presto`,
+  `zip`, `svglite`, `parallelly`, and unpinned `scMaSigPro`, `BPCells`,
+  and `monocle3`. Runtime shared libraries are now derived automatically
+  from the built `.so` binaries.
+- Updated
+  [`run_scmasigpro()`](https://pereira-lab-uf.github.io/asc_seurat/reference/run_scmasigpro.md)
+  to support both `scMaSigPro >= 0.6.0` (`BPPARAM`) and earlier releases
+  (`parallel = FALSE`), removing the `@v0.0.4` pin.
+- Updated direct R installation instructions in `README.md` and the user
+  docs to install the latest versions of Seurat v6 and all dependencies
+  (`upgrade = TRUE`).
+
+### Downloads & Trajectory Inference usability
+
+- Fixed `"Download Clustered Object"` and `"Download Integrated Object"`
+  failing or locking in Safari/WebKit, Firefox, and embedded viewers:
+  [`busy_download_button()`](https://pereira-lab-uf.github.io/asc_seurat/reference/busy_download_button.md)
+  now runs in the bubble phase with macrotask deferral, updates a child
+  label span instead of replacing `<a>.innerHTML`, omits Bootstrap’s
+  `.disabled` class (`pointer-events: none`), adds a 10-minute safety
+  recovery timer and disconnect reset, and registers its Shiny custom
+  message handler safely across connection lifecycles.
+- Marked RDS and marker download outputs `suspendWhenHidden = FALSE` and
+  added user-facing error notifications on write failures.
+- Trajectory Inference now accepts clustered (or subsetted) Seurat
+  objects directly from the **Single Sample**, **Integration**, or
+  **Demo** tabs in memory, eliminating the need to download and
+  re-upload an `.rds` file.
+
+### Scientific validity fixes
+
+- Multimodal 10X directories and `.h5` files (e.g., CITE-seq / Multiome)
+  now extract the `"Gene Expression"` modality with a warning instead of
+  silently merging non-RNA features into the `"RNA"` assay.
+- `PseudotimeDE-fast`
+  ([`run_pseudotimede_fast()`](https://pereira-lab-uf.github.io/asc_seurat/reference/run_pseudotimede_fast.md))
+  now tests full-transcriptome library-size-normalized log-expression
+  values (`logcounts`) instead of raw UMI counts confounded by
+  sequencing depth, and safely handles 1-gene subsets.
+- Slingshot lineage extraction
+  ([`extract_slingshot_assignments()`](https://pereira-lab-uf.github.io/asc_seurat/reference/extract_slingshot_assignments.md))
+  now marks zero-weight cells as `NA` (`keep_cells = FALSE`) instead of
+  fabricating `Path1` assignments, and evenly distributes exact
+  positive-weight ties (shared root/trunk cells) deterministically
+  across their tied lineages.
+- `SCTransform` with cell-cycle scoring now always resets `DefaultAssay`
+  to `"RNA"` before `NormalizeData()`/`CellCycleScoring()`, and subset
+  reanalysis drops stale `"SCT"` assays before recomputing. Mouse
+  cell-cycle scoring now maps official MGI symbols (`Cenpu`, `Pimreg`,
+  `Jpt1`) in addition to Title Case aliases.
+- Single Sample now recomputes `percent.mt` on `"RNA"` whenever a
+  non-empty mitochondrial pattern is entered; Integration preserves
+  existing `percent.mt` when the pattern is blank.
+- QC filtering now uses inclusive bounds (`>=` / `<=`) so `max_mito = 0`
+  keeps cells with `0%` mitochondrial reads, and Integration refuses
+  cleared QC thresholds instead of silently reverting them to defaults.
+- Multi-sample integration now passes `npcs = max(50, max(dims))` to
+  `RunPCA()` so requesting \>50 integration PCs is honored rather than
+  silently capped at 50; Single Sample `n_pcs` is aligned with computed
+  PCs.
+- PAGA and Monocle 3 convert `Inf` pseudotime from disconnected
+  components/partitions to `NA` and report disconnected cell counts;
+  `monocle3_root_node()` safely handles vertex names and indices.
+- PAGA multi-edge (`scope = "top"`) gene discovery now computes global
+  BH adjusted p-values across all pooled edge-gene tests.
+- Differential expression to Visualization now breaks `p_val_adj` ties
+  by `|avg_log2FC|` and properly ranks conserved markers
+  (`max_p_val_adj`) and `roc` (`myAUC`) results.
+- Conserved markers now require `>= 3` cells both inside and outside the
+  cluster per group and guard against fewer than two adjusted p-value
+  columns.
+- SingleR now stores `singler_pruned_label` alongside `singler_label`
+  and reports `Total_Cells` and `Pct_Consensus` in the cluster summary
+  table.
+- [`detect_doublets()`](https://pereira-lab-uf.github.io/asc_seurat/reference/detect_doublets.md)
+  now uses a fixed seed (`seed = 1L`, restoring `.Random.seed`) and
+  `mod_qc` detects multi-sample metadata columns (`samples`,
+  `sample_name`, `orig.ident`).
+- AnnData (`.h5ad`) loading now rejects negative or non-finite count
+  values and validates `layers['counts']` / `layers['raw_counts']`.
+- Trajectory DE tables format numeric columns with `signif(..., 4)`
+  instead of `round(..., 4)` so small p-values are not shown as `0`.
+- Trajectory heatmaps sort paths naturally (`Path1`, `Path2`, …,
+  `Path10`) and ensure normalized `RNA` expression; `sample_split_umap`
+  plots `Idents(obj)` consistently.
+
+### Stability, cross-platform, and memory fixes
+
+- Per-gene ZIP bundles now use
+  [`zip::zipr()`](https://r-lib.github.io/zip/reference/zip.html)
+  (working in minimal Docker images and Windows without an external
+  `zip` binary) and sanitize gene symbols containing `/` or special
+  characters.
+- Trajectory parallel workers are now Windows-safe (`cores = 1L` on
+  Windows, consistent `parallel` flag in `tradeSeq`).
+- Fixed crashes on overlapping `cluster_1`/`cluster_2` in DE `"compare"`
+  mode, cluster renaming to `"object"`, all-`NA` `sample_col` in cluster
+  tables, constant covariates in `ScaleData()`, blank numeric inputs in
+  clustering/data loading/trajectory/plot downloads, and non-`RNA` QC
+  violin plots.
+- Replaced stale `input$... > 0` conditional panels in Data Loading, QC,
+  and Trajectory modules with server-driven `*_ready` flags.
+- Fixed a session memory leak where `log_completed_step()` retained
+  strong references to previous full Seurat/SCE/CDS objects across
+  observers, and added PAGA/Monocle gene & module runs and Custom
+  Trajectory Heatmaps to the Session Report.
+- Made `celldex` cache writes atomic (temp file + rename) and added a
+  header toggle to Advanced Plots gene list uploads.
+
 ## ascseurat 3.0.10
 
 ### Install and distribution

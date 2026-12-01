@@ -26,15 +26,15 @@ run_qc_filter(
 
 - min_features:
 
-  Integer. Min genes per cell.
+  Integer. Min genes per cell (inclusive).
 
 - max_features:
 
-  Integer. Max genes per cell.
+  Integer. Max genes per cell (inclusive).
 
 - max_mito_pct:
 
-  Numeric. Max mitochondrial percentage.
+  Numeric. Max mitochondrial percentage (inclusive).
 
 ## Value
 

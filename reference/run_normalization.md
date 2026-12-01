@@ -13,7 +13,8 @@ run_normalization(
   vars_to_regress = NULL,
   score_cell_cycle = FALSE,
   cc_organism = "human",
-  regress_cc = FALSE
+  regress_cc = FALSE,
+  npcs = 50L
 )
 ```
 
@@ -50,6 +51,11 @@ run_normalization(
 - regress_cc:
 
   Logical. Whether to regress out cell-cycle scores.
+
+- npcs:
+
+  Integer. Target number of principal components to compute (default 50;
+  capped to available cells and variable features).
 
 ## Value
 

@@ -5,7 +5,7 @@ Detect Doublets with scDblFinder
 ## Usage
 
 ``` r
-detect_doublets(obj, sample_col = NULL)
+detect_doublets(obj, sample_col = NULL, seed = 1L)
 ```
 
 ## Arguments
@@ -17,6 +17,10 @@ detect_doublets(obj, sample_col = NULL)
 - sample_col:
 
   Optional metadata column identifying separate samples.
+
+- seed:
+
+  Integer random seed for reproducible doublet simulation.
 
 ## Value
 

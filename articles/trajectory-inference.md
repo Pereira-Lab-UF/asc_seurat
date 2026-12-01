@@ -21,5 +21,6 @@ install also installs the required R trajectory packages; only the
 Python stack for PAGA is prepared separately with
 [`ascseurat::setup_paga()`](https://pereira-lab-uf.github.io/asc_seurat/reference/setup_paga.md).
 
-Use a clustered Seurat object from the Single Sample or Integration
-workflows as input to this tab.
+Use a clustered (or subsetted) Seurat object directly from the Single
+Sample, Integration, or Demo tab, or load a saved `.rds` file via
+browser upload or server path.
